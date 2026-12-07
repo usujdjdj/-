@@ -3,6 +3,7 @@ import AVFoundation
 import WatchConnectivity
 #if os(iOS)
 import UIKit
+import Combine
 import WhisperKit
 import MLKitTranslate
 import MLKitCommon
@@ -73,8 +74,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
         let id = UUID().uuidString
         do {
-            let reply = try await beginOnPhone(id)
-            guard reply else { status = "请先在 iPhone 准备离线模型"; return }
+            try await beginOnPhone(id)
             let audio = AVAudioSession.sharedInstance()
             try audio.setCategory(.playAndRecord, mode: .default)
             speech.delegate = self
@@ -108,12 +108,23 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
     }
 
-    private func beginOnPhone(_ id: String) async throws -> Bool {
-        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Bool, Error>) in
-            link.sendMessage(["kind":"start", "session":id], replyHandler: { reply in
-                c.resume(returning: reply["ready"] as? Bool == true)
-            }, errorHandler: { _ in c.resume(throwing: LocalError.message("无法连接手机，请保持手机 App 打开")) })
+    private func beginOnPhone(_ id: String) async throws {
+        for _ in 0..<16 {
+            let result = try await withCheckedThrowingContinuation { (c: CheckedContinuation<(Bool, Bool, String), Error>) in
+                link.sendMessage(["kind":"start", "session":id], replyHandler: { reply in
+                    c.resume(returning: (reply["ready"] as? Bool == true,
+                                         reply["loading"] as? Bool == true,
+                                         reply["reason"] as? String ?? "请先在 iPhone 准备离线模型"))
+                }, errorHandler: { _ in
+                    c.resume(throwing: LocalError.message("没能唤醒 iPhone，请确认手机在附近"))
+                })
+            }
+            if result.0 { return }
+            guard result.1 else { throw LocalError.message(result.2) }
+            status = "iPhone 正在加载离线模型…"
+            try await Task.sleep(for: .seconds(1))
         }
+        throw LocalError.message("手机加载模型超时，请打开手机 App 后重试")
     }
 
     func stop(send: Bool = true) {
@@ -185,12 +196,17 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private var audioAt = Date.distantPast
     private var watchdog: Task<Void, Never>?
     private var previousIdleTimerSetting: Bool?
-    @Published private(set) var history = ConversationStore.load()
+    @Published private(set) var history: [SavedConversation] = []
+    private var historyLoaded = false
+    private var historyPending = false
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private var cachedModelFailed = false
     @Published private(set) var historyError = false
     private var sessionStartedAt = Date()
     private var deletedSessionIDs = Set<String>()
 
     func deleteHistory(_ offsets: IndexSet) {
+        guard historyLoaded, UIApplication.shared.isProtectedDataAvailable else { historyError = true; return }
         let ids = offsets.map { history[$0].id }
         var remaining = history
         remaining.remove(atOffsets: offsets)
@@ -198,6 +214,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             try ConversationStore.save(remaining)
             history = remaining
             deletedSessionIDs.formUnion(ids)
+            historyPending = false
             historyError = false
         } catch { historyError = true }
     }
@@ -214,25 +231,69 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         } else {
             history.insert(SavedConversation(id: id, startedAt: sessionStartedAt, lines: [caption]), at: 0)
         }
+        historyPending = true
+        saveHistoryIfUnlocked()
+    }
+
+    func saveHistoryIfUnlocked() {
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
         do {
-            try ConversationStore.save(history)
+            if !historyLoaded {
+                let local = try ConversationStore.load()
+                let pendingIDs = Set(history.map(\.id))
+                history = (history + local.filter { !pendingIDs.contains($0.id) })
+                    .sorted { $0.startedAt > $1.startedAt }
+                historyLoaded = true
+            }
+            if historyPending {
+                try ConversationStore.save(history)
+                historyPending = false
+            }
             historyError = false
         } catch { historyError = true }
     }
 
     func setForeground(_ value: Bool) {
         foreground = value
-        if !value && running {
-            endSession()
-            notifyWatch("手机 App 已离开前台，请重新打开")
+        if value {
+            saveHistoryIfUnlocked()
         }
     }
 
-    func prepare() async {
+    private func holdBackgroundTime() {
+        guard backgroundTask == .invalid else { return }
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Watch interpretation") { [weak self] in
+            MainActor.assumeIsolated { self?.backgroundTimeExpired() }
+        }
+    }
+
+    private func releaseBackgroundTime() {
+        let current = backgroundTask
+        backgroundTask = .invalid
+        if current != .invalid { UIApplication.shared.endBackgroundTask(current) }
+    }
+
+    private func backgroundTimeExpired() {
+        defer { releaseBackgroundTime() }
+        guard !foreground else { return }
+        if running {
+            let reason = "iPhone 后台时间已到，请打开手机 App 后重试"
+            notifyWatch(reason)
+            stopPhone(flush: false)
+            status = reason
+        }
+    }
+
+    func prepare(allowDownload: Bool = true) async {
         guard !preparing && !ready else { return }
         preparing = true
-        status = "准备离线模型，首次需要联网…"
-        defer { preparing = false }
+        cachedModelFailed = false
+        if !allowDownload { holdBackgroundTime() }
+        status = allowDownload ? "准备离线模型，首次需要联网…" : "加载已有离线模型…"
+        defer {
+            preparing = false
+            if !running { releaseBackgroundTime() }
+        }
         do {
             let base = try FileManager.default.url(for: .applicationSupportDirectory,
                                                    in: .userDomainMask, appropriateFor: nil, create: true)
@@ -240,6 +301,9 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             let relative = UserDefaults.standard.string(forKey: "offlineSpeechFolder")
             let cached = relative.map { base.appendingPathComponent($0, isDirectory: true) }
             let folder = cached.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+            if !allowDownload && (folder == nil || !UserDefaults.standard.bool(forKey: "offlineModelsVerified")) {
+                throw LocalError.message("请先在 iPhone 完成离线模型准备")
+            }
             let speech = try await WhisperKit(WhisperKitConfig(
                 model: "openai_whisper-small", downloadBase: base, modelFolder: folder?.path,
                 verbose: false, load: true, download: folder == nil
@@ -249,13 +313,17 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             }
             let zh = Translator.translator(options: TranslatorOptions(sourceLanguage: .chinese, targetLanguage: .vietnamese))
             let vi = Translator.translator(options: TranslatorOptions(sourceLanguage: .vietnamese, targetLanguage: .chinese))
-            try await Self.download(zh)
-            try await Self.download(vi)
+            if allowDownload {
+                try await Self.download(zh)
+                try await Self.download(vi)
+                UserDefaults.standard.set(true, forKey: "offlineModelsVerified")
+            }
             model = speech; zhToVi = zh; viToZh = vi
             ready = true
             status = "离线模型已就绪"
         } catch {
-            status = "模型准备失败，请检查网络后重试"
+            cachedModelFailed = true
+            status = allowDownload ? "模型准备失败，请检查网络后重试" : "请先在 iPhone 准备离线模型"
         }
     }
 
@@ -277,9 +345,18 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             replyHandler(["ready":false]); return
         }
         Task { @MainActor in
-            let ok = self.ready && self.foreground
-            if ok { self.beginSession(id) }
-            replyHandler(["ready":ok])
+            if self.ready {
+                if !self.running || self.runID != id { self.beginSession(id) }
+                replyHandler(["ready":true])
+            } else if self.preparing {
+                replyHandler(["ready":false, "loading":true])
+            } else if UserDefaults.standard.bool(forKey: "offlineModelsVerified"), !self.cachedModelFailed {
+                self.holdBackgroundTime()
+                replyHandler(["ready":false, "loading":true])
+                Task { await self.prepare(allowDownload: false) }
+            } else {
+                replyHandler(["ready":false, "reason":"请先在 iPhone 完成一次离线模型准备"])
+            }
         }
     }
 
@@ -308,6 +385,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     private func beginSession(_ id: String) {
         watchdog?.cancel()
+        holdBackgroundTime()
         runID = id
         sessionStartedAt = Date()
         deletedSessionIDs.removeAll()
@@ -317,10 +395,10 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         audioAt = Date()
         running = true
         status = "正在听"
-        if previousIdleTimerSetting == nil {
+        if foreground && previousIdleTimerSetting == nil {
             previousIdleTimerSetting = UIApplication.shared.isIdleTimerDisabled
+            UIApplication.shared.isIdleTimerDisabled = true
         }
-        UIApplication.shared.isIdleTimerDisabled = true
         watchdog = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
@@ -334,7 +412,9 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
     }
 
-    private func endSession() {
+    private func endSession() { stopPhone(flush: true) }
+
+    private func stopPhone(flush: Bool) {
         if let previousIdleTimerSetting {
             UIApplication.shared.isIdleTimerDisabled = previousIdleTimerSetting
             self.previousIdleTimerSetting = nil
@@ -342,7 +422,15 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         running = false
         watchdog?.cancel()
         watchdog = nil
-        if let final = assembler.finish() { queue(final) }
+        if flush {
+            if let final = assembler.finish() { queue(final) }
+        } else {
+            pending.removeAll()
+            assembler = PhraseAssembler()
+            runID = ""
+        }
+        if !decoding || !flush { releaseBackgroundTime() }
+        if flush { saveHistoryIfUnlocked() }
         status = "已停止"
     }
 
@@ -361,7 +449,10 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     private func decodeQueue() async {
-        defer { decoding = false }
+        defer {
+            decoding = false
+            if !running { releaseBackgroundTime() }
+        }
         while !pending.isEmpty {
             let job = pending.removeFirst()
             let current = runID
@@ -508,6 +599,9 @@ struct InterpreterApp: App {
                 }
             }
             .onChange(of: phase, initial: true) { _, value in model.setForeground(value == .active) }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+                model.saveHistoryIfUnlocked()
+            }
             #endif
         }
     }
@@ -546,9 +640,10 @@ enum ConversationStore {
         return directory.appendingPathComponent("history.json", isDirectory: false)
     }
 
-    static func load() -> [SavedConversation] {
-        guard let url = try? location(), let data = try? Data(contentsOf: url) else { return [] }
-        return (try? JSONDecoder().decode([SavedConversation].self, from: data)) ?? []
+    static func load() throws -> [SavedConversation] {
+        let url = try location()
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        return try JSONDecoder().decode([SavedConversation].self, from: Data(contentsOf: url))
     }
 
     static func save(_ history: [SavedConversation]) throws {
