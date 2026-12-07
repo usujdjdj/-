@@ -427,14 +427,29 @@ struct InterpreterApp: App {
                     } else if !model.running {
                         Text("中越同传").font(.headline)
                     }
-                    Button(model.running ? "停止" : "开始同传",
-                           systemImage: model.running ? "stop.fill" : "mic.fill") {
-                        Task { await model.toggle() }
-                    }
-                    .tint(model.running ? .gray : .blue).disabled(model.starting)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 6)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Button {
+                    Task { await model.toggle() }
+                } label: {
+                    Label(model.running ? "停止" : "开始同传",
+                          systemImage: model.running ? "stop.fill" : "mic.fill")
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .foregroundStyle(model.running ? Color.primary : Color.blue)
+                        .background((model.running ? Color.gray : Color.blue).opacity(0.22), in: Capsule())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(model.starting)
+                .opacity(model.starting ? 0.5 : 1)
+                .frame(maxWidth: .infinity)
             }
             #else
             NavigationStack {
