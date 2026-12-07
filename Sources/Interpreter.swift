@@ -164,8 +164,14 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         let caption = Caption(id: id, source: source, original: original, translated: translated, final: message["final"] as? Bool ?? false)
         Task { @MainActor in
             guard run == self.runID, self.running else { return }
-            if let latest = self.captions.last, latest.id == id, latest.final && !caption.final { return }
-            if id >= (self.captions.last?.id ?? -1) { self.captions = [caption] }
+            if let existing = self.captions.firstIndex(where: { $0.id == id }) {
+                guard !self.captions[existing].final || caption.final else { return }
+                self.captions[existing] = caption
+            } else if self.captions.count < 12 || id > (self.captions.first?.id ?? -1) {
+                self.captions.append(caption)
+                self.captions.sort { $0.id < $1.id }
+                if self.captions.count > 12 { self.captions.removeFirst(self.captions.count - 12) }
+            }
             if caption.final && id >= (self.lastFinalCaption?.id ?? -1) {
                 self.lastFinalCaption = caption
             }
@@ -587,6 +593,7 @@ struct InterpreterApp: App {
     #if os(watchOS)
     @Environment(\.isLuminanceReduced) private var luminanceReduced
     @Environment(\.redactionReasons) private var redactionReasons
+    @State private var watchCaptionPosition: Int?
     #endif
     var body: some Scene {
         WindowGroup {
@@ -609,26 +616,49 @@ struct InterpreterApp: App {
                 .padding(.horizontal, 10)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 9) {
+                    LazyVStack(alignment: .leading, spacing: 8) {
                         if !model.running {
                             watchStatus
                         }
-                        if let latest = model.captions.last {
-                            Text(latest.original).font(.caption2).foregroundStyle(.secondary).lineLimit(3)
-                            Text(latest.translated).font(.title3.weight(.semibold)).lineLimit(4)
-                        } else if !model.running {
+                        if model.captions.isEmpty && !model.running {
                             Text("中越同传").font(.headline)
                         }
+                        ForEach(model.captions) { caption in
+                            watchCaption(caption, latest: caption.id == model.captions.last?.id)
+                                .id(caption.id)
+                        }
                     }
+                    .scrollTargetLayout()
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 6)
+                }
+                .scrollPosition(id: $watchCaptionPosition, anchor: .bottom)
+                .onChange(of: model.captions.last?.id, initial: true) { previous, newest in
+                    if newest == nil || watchCaptionPosition == nil || watchCaptionPosition == previous ||
+                        !model.captions.contains(where: { $0.id == watchCaptionPosition }) {
+                        watchCaptionPosition = newest
+                    }
                 }
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if model.running {
                         HStack(spacing: 4) {
-                            watchStatus
-                                .lineLimit(2)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if let selected = watchCaptionPosition, let latest = model.captions.last, selected != latest.id {
+                                Button {
+                                    watchCaptionPosition = latest.id
+                                } label: {
+                                    Label("最新", systemImage: "arrow.down")
+                                        .font(.caption2)
+                                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(Color.blue)
+                                .accessibilityLabel("回到最新字幕")
+                                Spacer(minLength: 0)
+                            } else {
+                                watchStatus
+                                    .lineLimit(2)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                             watchControl(running: true)
                         }
                         .padding(.horizontal, 6)
@@ -715,6 +745,24 @@ struct InterpreterApp: App {
         Label(model.status, systemImage: model.running ? "circle.fill" : "waveform")
             .font(.caption2)
             .foregroundStyle(model.running ? Color.blue : Color.secondary)
+    }
+
+    private func watchCaption(_ caption: Caption, latest: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(caption.original)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(latest ? 3 : 2)
+            Text(caption.translated)
+                .font(latest ? .title3.weight(.semibold) : .footnote.weight(.medium))
+                .foregroundStyle(latest ? Color.primary : Color.secondary)
+                .lineLimit(latest ? 5 : 3)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 5)
+        .padding(.horizontal, 7)
+        .background(latest ? Color.blue.opacity(0.16) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+        .privacySensitive()
     }
 
     private func watchControl(running: Bool) -> some View {
