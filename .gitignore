@@ -1,0 +1,5 @@
+/WatchInterpreter.xcodeproj/
+/build/
+/staging/
+*.ipa
+.DS_Store

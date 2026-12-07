@@ -1,0 +1,36 @@
+name: Package prototype
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'Sources/**'
+      - 'project.yml'
+      - '.github/workflows/package.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Build iPhone app with embedded Watch app
+        run: |
+          xcodebuild -project WatchInterpreter.xcodeproj -scheme Interpreter \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p staging/Payload
+          ditto build/Build/Products/Release-iphoneos/Interpreter.app staging/Payload/Interpreter.app
+          test -d staging/Payload/Interpreter.app/Watch/InterpreterWatch.app
+          cd staging
+          zip -qry ../WatchInterpreter-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WatchInterpreter-unsigned
+          path: WatchInterpreter-unsigned.ipa
+          if-no-files-found: error
