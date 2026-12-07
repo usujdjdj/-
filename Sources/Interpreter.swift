@@ -13,6 +13,10 @@ private final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     @Published var status = "准备就绪"
     @Published var caption: Caption?
     @Published var busy = false
+    @Published var demo = false
+    #if os(iOS)
+    @Published var watchInstalled = false
+    #endif
     private let session = WCSession.default
     private let speaker = AVSpeechSynthesizer()
 
@@ -22,7 +26,27 @@ private final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         session.activate()
     }
 
-    nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {}
+    nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
+        #if os(iOS)
+        let installed = session.isWatchAppInstalled
+        Task { @MainActor in self.watchInstalled = installed }
+        #endif
+    }
+
+    func showDemo() {
+        let reverse = demo && caption?.target == "vi"
+        caption = reverse
+            ? Caption(original: "Một trăm nghìn đồng.", translation: "十万越南盾。", target: "zh-Hans")
+            : Caption(original: "这个多少钱？", translation: "Cái này bao nhiêu tiền?", target: "vi")
+        demo = true
+    }
+
+    func clearDemo() {
+        if demo {
+            demo = false
+            caption = nil
+        }
+    }
 
     func speak() {
         guard let caption else { return }
@@ -54,6 +78,7 @@ private final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             return
         }
 
+        clearDemo()
         let id = UUID().uuidString
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(id + ".wav")
         do {
@@ -151,6 +176,11 @@ private final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     @Published var speechKey = ""
     @Published var translatorKey = ""
 
+    nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
+        let installed = session.isWatchAppInstalled
+        Task { @MainActor in self.watchInstalled = installed }
+    }
+
     nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
     nonisolated func sessionDidDeactivate(_ session: WCSession) { session.activate() }
 
@@ -167,6 +197,7 @@ private final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
         busy = true
         defer { busy = false }
+        clearDemo()
         status = "识别并翻译中…"
         do {
             guard let audio else { throw PrototypeError.message("无法读取录音") }
@@ -203,7 +234,7 @@ struct InterpreterApp: App {
             #if os(watchOS)
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(model.status).font(.caption).foregroundStyle(.mint)
+                    Text(model.demo ? "示例字幕" : model.status).font(.caption).foregroundStyle(.mint)
                     if let caption = model.caption {
                         Text(caption.original).font(.caption).foregroundStyle(.secondary)
                         Text(caption.translation).font(.title3.bold())
@@ -215,6 +246,9 @@ struct InterpreterApp: App {
                     }
                     .tint(.mint)
                     .disabled(model.busy)
+                    if !model.recording && !model.busy {
+                        Button(model.demo ? "下一句示例" : "看字幕示例") { model.showDemo() }
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -222,21 +256,32 @@ struct InterpreterApp: App {
             #else
             NavigationStack {
                 Form {
-                    Section("Azure 配置") {
-                        TextField("Speech 区域（如 southeastasia）", text: $model.speechRegion)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        SecureField("Speech 密钥", text: $model.speechKey)
-                        TextField("Translator 区域（全局资源可留空）", text: $model.translatorRegion)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        SecureField("Translator 密钥", text: $model.translatorKey)
-                    }
                     Section("手表翻译") {
-                        Text("试用时保持此页面打开，在手表上录一句。")
-                        Text(model.status)
+                        Label(model.watchInstalled ? "已检测到 Watch App" : "尚未检测到 Watch App",
+                              systemImage: "applewatch")
+                        Text(model.watchInstalled
+                             ? "填好 Azure 配置后，在手表打开「中越同传」，点「开始说话」。试用时让 iPhone 保持此页打开。"
+                             : "打开 iPhone 的 Watch App，在「我的手表」里查看「中越同传」是否已安装。")
+                        Text(model.demo ? "示例字幕" : model.status)
                         if let caption = model.caption {
                             Text(caption.original).foregroundStyle(.secondary)
                             Text(caption.translation).font(.title2.bold())
                             Button("播报", systemImage: "speaker.wave.2") { model.speak() }
+                        }
+                        Button(model.demo ? "下一句示例" : "看字幕示例") { model.showDemo() }
+                            .disabled(model.busy)
+                    }
+                    Section("语音服务") {
+                        NavigationLink("配置 Azure 语音和翻译") {
+                            Form {
+                                TextField("Speech 区域（如 southeastasia）", text: $model.speechRegion)
+                                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                                SecureField("Speech 密钥", text: $model.speechKey)
+                                TextField("Translator 区域（全局资源可留空）", text: $model.translatorRegion)
+                                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                                SecureField("Translator 密钥", text: $model.translatorKey)
+                            }
+                            .navigationTitle("Azure 配置")
                         }
                     }
                 }
