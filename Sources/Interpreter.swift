@@ -1,292 +1,413 @@
 import SwiftUI
 import AVFoundation
 import WatchConnectivity
+#if os(iOS)
+import WhisperKit
+import MLKitTranslate
+import MLKitCommon
+#endif
 
-private struct Caption {
+struct Caption: Identifiable {
+    let id: Int
+    let source: String
     let original: String
-    let translation: String
-    let target: String
+    let translated: String
+    let final: Bool
 }
 
 @MainActor
-private final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
-    @Published var status = "准备就绪"
-    @Published var caption: Caption?
-    @Published var busy = false
-    @Published var demo = false
-    #if os(iOS)
-    @Published var watchInstalled = false
-    #endif
-    private let session = WCSession.default
-    private let speaker = AVSpeechSynthesizer()
+final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
+    @Published var status = "正在连接…"
+    @Published var captions: [Caption] = []
+    @Published var running = false
+    @Published var ready = false
+    @Published var reachable = false
+    let link = WCSession.default
+    var runID = ""
 
     override init() {
         super.init()
-        session.delegate = self
-        session.activate()
+        guard WCSession.isSupported() else { status = "此设备不支持手表连接"; return }
+        link.delegate = self
+        link.activate()
     }
 
-    nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
-        #if os(iOS)
-        let installed = session.isWatchAppInstalled
-        Task { @MainActor in self.watchInstalled = installed }
+    nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
+        let reachable = session.isReachable
+        Task { @MainActor in self.connectionChanged(reachable) }
+    }
+
+    nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
+        let reachable = session.isReachable
+        Task { @MainActor in self.connectionChanged(reachable) }
+    }
+
+    private func connectionChanged(_ value: Bool) {
+        reachable = value
+        #if os(watchOS)
+        if !value, running { stop(send: false); status = "连接中断，请打开手机 App 后重试" }
+        else if value, !running { status = "自动识别中文和越南语" }
+        else if !value { status = "请打开 iPhone 上的中越同传" }
+        #else
+        if !value && running { endSession(); status = "手表连接已断开" }
         #endif
     }
 
-    func showDemo() {
-        let reverse = demo && caption?.target == "vi"
-        caption = reverse
-            ? Caption(original: "Một trăm nghìn đồng.", translation: "十万越南盾。", target: "zh-Hans")
-            : Caption(original: "这个多少钱？", translation: "Cái này bao nhiêu tiền?", target: "vi")
-        demo = true
-    }
-
-    func clearDemo() {
-        if demo {
-            demo = false
-            caption = nil
-        }
-    }
-
-    func speak() {
-        guard let caption else { return }
-        let utterance = AVSpeechUtterance(string: caption.translation)
-        utterance.voice = AVSpeechSynthesisVoice(language: caption.target == "vi" ? "vi-VN" : "zh-CN")
-        speaker.stopSpeaking(at: .immediate)
-        speaker.speak(utterance)
-    }
-
     #if os(watchOS)
-    @Published var recording = false
-    private var recorder: AVAudioRecorder?
-    private var pendingID: String?
-    private var pendingURL: URL?
-    private var recordingLimit: Task<Void, Never>?
-    private var replyLimit: Task<Void, Never>?
+    private var engine: AVAudioEngine?
+    @Published var starting = false
 
     func toggle() async {
-        if recording { finish(); return }
-        guard !busy else { return }
-        busy = true
-        defer { busy = false }
-        guard session.activationState == .activated, session.isCompanionAppInstalled else {
-            status = "请在配对的 iPhone 上安装并打开中越同传"
-            return
-        }
+        if running { stop(); return }
+        guard !starting else { return }
+        guard link.isReachable else { status = "请打开 iPhone 上的中越同传"; return }
+        starting = true
+        defer { starting = false }
         guard await AVAudioApplication.requestRecordPermission() else {
-            status = "请在设置中允许麦克风访问"
-            return
+            status = "请在设置中允许麦克风"; return
         }
-
-        clearDemo()
         let id = UUID().uuidString
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(id + ".wav")
         do {
-            try AVAudioSession.sharedInstance().setCategory(.record, mode: .default)
-            try AVAudioSession.sharedInstance().setActive(true)
-            let settings: [String: Any] = [
-                AVFormatIDKey: kAudioFormatLinearPCM,
-                AVSampleRateKey: 16_000,
-                AVNumberOfChannelsKey: 1,
-                AVLinearPCMBitDepthKey: 16,
-                AVLinearPCMIsFloatKey: false,
-                AVLinearPCMIsBigEndianKey: false
-            ]
-            let audio = try AVAudioRecorder(url: url, settings: settings)
-            guard audio.record() else { throw PrototypeError.message("无法开始录音") }
-            recorder = audio
-            pendingID = id
-            pendingURL = url
-            recording = true
-            status = "收音中"
-            recordingLimit = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(12))
-                guard !Task.isCancelled else { return }
-                self?.finish()
+            let reply = try await beginOnPhone(id)
+            guard reply else { status = "请先在 iPhone 准备离线模型"; return }
+            let audio = AVAudioSession.sharedInstance()
+            try audio.setCategory(.record, mode: .default)
+            try audio.setActive(true)
+            let engine = AVAudioEngine()
+            let input = engine.inputNode
+            let format = input.outputFormat(forBus: 0)
+            guard format.sampleRate > 0, format.channelCount > 0,
+                  let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000,
+                                             channels: 1, interleaved: false),
+                  let converter = AVAudioConverter(from: format, to: target) else {
+                throw LocalError.message("手表麦克风不可用")
             }
+            let sender = PacketSender(session: link, id: id, converter: converter, target: target)
+            input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
+                sender.accept(buffer)
+            }
+            self.engine = engine
+            try engine.start()
+            runID = id
+            captions.removeAll()
+            running = true
+            status = "同传中"
         } catch {
+            if engine != nil { stop(send: false) }
             try? AVAudioSession.sharedInstance().setActive(false)
-            try? FileManager.default.removeItem(at: url)
+            if link.isReachable { link.sendMessage(["kind":"stop", "session":id], replyHandler: nil, errorHandler: nil) }
             status = error.localizedDescription
         }
     }
 
-    private func finish() {
-        guard recording, let pendingID, let pendingURL else { return }
-        recordingLimit?.cancel()
-        recordingLimit = nil
-        recorder?.stop()
-        recorder = nil
+    private func beginOnPhone(_ id: String) async throws -> Bool {
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Bool, Error>) in
+            link.sendMessage(["kind":"start", "session":id], replyHandler: { reply in
+                c.resume(returning: reply["ready"] as? Bool == true)
+            }, errorHandler: { _ in c.resume(throwing: LocalError.message("无法连接手机，请保持手机 App 打开")) })
+        }
+    }
+
+    func stop(send: Bool = true) {
+        if let engine { engine.inputNode.removeTap(onBus: 0); engine.stop() }
+        engine = nil
         try? AVAudioSession.sharedInstance().setActive(false)
-        recording = false
-        status = "等待 iPhone 翻译…"
-        busy = true
-        let transfer = session.transferFile(pendingURL, metadata: ["id": pendingID])
-        replyLimit = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(65))
-            guard !Task.isCancelled, let self, self.pendingID == pendingID else { return }
-            transfer.cancel()
-            try? FileManager.default.removeItem(at: pendingURL)
-            self.clearPending()
-            self.status = "未收到回复，请打开 iPhone App 后重试"
+        running = false
+        status = "已停止"
+        if send && link.isReachable && !runID.isEmpty {
+            link.sendMessage(["kind":"stop", "session":runID], replyHandler: nil, errorHandler: nil)
         }
     }
 
-    nonisolated func session(_ session: WCSession, didFinish transfer: WCSessionFileTransfer, error: Error?) {
-        let url = transfer.file.fileURL
-        let id = transfer.file.metadata?["id"] as? String
-        let message = error?.localizedDescription
-        try? FileManager.default.removeItem(at: url)
-        Task { @MainActor in
-            guard id == self.pendingID, let message else { return }
-            self.clearPending()
-            self.status = message
-        }
-    }
-
-    nonisolated func session(_ session: WCSession, didReceiveApplicationContext context: [String: Any]) {
-        let id = context["id"] as? String
-        let original = context["original"] as? String
-        let translation = context["translation"] as? String
-        let target = context["target"] as? String
-        let error = context["error"] as? String
-        Task { @MainActor in
-            guard id != nil, id == self.pendingID else { return }
-            self.clearPending()
-            if let original, let translation, let target {
-                self.caption = Caption(original: original, translation: translation, target: target)
-                self.status = target == "vi" ? "中文 → Tiếng Việt" : "Tiếng Việt → 中文"
-            } else {
-                self.status = error ?? "翻译失败"
+    nonisolated func session(_ session: WCSession, didReceiveMessage message: [String : Any]) {
+        guard let run = message["session"] as? String else { return }
+        if let error = message["error"] as? String {
+            Task { @MainActor in
+                guard run == self.runID else { return }
+                self.stop(send: false)
+                self.status = error
             }
+            return
         }
-    }
-
-    private func clearPending() {
-        replyLimit?.cancel()
-        replyLimit = nil
-        busy = false
-        pendingID = nil
-        pendingURL = nil
+        guard let id = message["segment"] as? Int, let source = message["source"] as? String,
+              let original = message["original"] as? String,
+              let translated = message["translated"] as? String else { return }
+        let caption = Caption(id: id, source: source, original: original, translated: translated, final: message["final"] as? Bool ?? false)
+        Task { @MainActor in
+            guard run == self.runID, id >= (self.captions.last?.id ?? -1) else { return }
+            self.captions = [caption]
+        }
     }
 
     #else
-    @AppStorage("speechRegion") var speechRegion = ""
-    @AppStorage("translatorRegion") var translatorRegion = ""
-    @Published var speechKey = ""
-    @Published var translatorKey = ""
+    @Published var preparing = false
+    @Published var foreground = false
+    private var model: WhisperKit?
+    private var zhToVi: Translator?
+    private var viToZh: Translator?
+    private var assembler = PhraseAssembler()
+    private var pending: [PhraseJob] = []
+    private var decoding = false
+    private var audioAt = Date.distantPast
+    private var watchdog: Task<Void, Never>?
 
-    nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
-        let installed = session.isWatchAppInstalled
-        Task { @MainActor in self.watchInstalled = installed }
+    func setForeground(_ value: Bool) {
+        foreground = value
+        if !value && running {
+            endSession()
+            notifyWatch("手机 App 已离开前台，请重新打开")
+        }
+    }
+
+    func prepare() async {
+        guard !preparing && !ready else { return }
+        preparing = true
+        status = "准备离线模型，首次需要联网…"
+        defer { preparing = false }
+        do {
+            let base = try FileManager.default.url(for: .applicationSupportDirectory,
+                                                   in: .userDomainMask, appropriateFor: nil, create: true)
+                .appendingPathComponent("OfflineSpeech", isDirectory: true)
+            let relative = UserDefaults.standard.string(forKey: "offlineSpeechFolder")
+            let cached = relative.map { base.appendingPathComponent($0, isDirectory: true) }
+            let folder = cached.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+            let speech = try await WhisperKit(WhisperKitConfig(
+                model: "openai_whisper-small", downloadBase: base, modelFolder: folder?.path,
+                verbose: false, load: true, download: folder == nil
+            ))
+            if let modelPath = speech.modelFolder?.path, modelPath.hasPrefix(base.path + "/") {
+                UserDefaults.standard.set(String(modelPath.dropFirst(base.path.count + 1)), forKey: "offlineSpeechFolder")
+            }
+            let zh = Translator.translator(options: TranslatorOptions(sourceLanguage: .chinese, targetLanguage: .vietnamese))
+            let vi = Translator.translator(options: TranslatorOptions(sourceLanguage: .vietnamese, targetLanguage: .chinese))
+            try await Self.download(zh)
+            try await Self.download(vi)
+            model = speech; zhToVi = zh; viToZh = vi
+            ready = true
+            status = "离线模型已就绪"
+        } catch {
+            status = "模型准备失败，请检查网络后重试"
+        }
+    }
+
+    private static func download(_ translator: Translator) async throws {
+        let conditions = ModelDownloadConditions(allowsCellularAccess: false, allowsBackgroundDownloading: false)
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+            translator.downloadModelIfNeeded(with: conditions) { error in
+                if let error { c.resume(throwing: error) } else { c.resume() }
+            }
+        }
     }
 
     nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
     nonisolated func sessionDidDeactivate(_ session: WCSession) { session.activate() }
 
-    nonisolated func session(_ session: WCSession, didReceive file: WCSessionFile) {
-        guard let id = file.metadata?["id"] as? String else { return }
-        let audio = try? Data(contentsOf: file.fileURL)
-        Task { @MainActor in await self.process(audio, id: id) }
+    nonisolated func session(_ session: WCSession, didReceiveMessage message: [String : Any],
+                             replyHandler: @escaping ([String : Any]) -> Void) {
+        guard message["kind"] as? String == "start", let id = message["session"] as? String else {
+            replyHandler(["ready":false]); return
+        }
+        Task { @MainActor in
+            let ok = self.ready && self.foreground
+            if ok { self.beginSession(id) }
+            replyHandler(["ready":ok])
+        }
     }
 
-    private func process(_ audio: Data?, id: String) async {
-        guard !busy else {
-            try? session.updateApplicationContext(["id": id, "error": "iPhone 正在处理上一句，请重试"])
-            return
+    nonisolated func session(_ session: WCSession, didReceiveMessage message: [String : Any]) {
+        guard message["kind"] as? String == "stop", let id = message["session"] as? String else { return }
+        Task { @MainActor in if self.runID == id { self.endSession() } }
+    }
+
+    nonisolated func session(_ session: WCSession, didReceiveMessageData messageData: Data) {
+        guard messageData.count >= 38, messageData.count <= 40_000,
+              let id = String(data: messageData.prefix(36), encoding: .utf8) else { return }
+        let data = messageData.dropFirst(36)
+        guard data.count % 2 == 0 else { return }
+        let samples: [Float] = data.withUnsafeBytes { raw in
+            (0..<(raw.count / 2)).map { i in
+                let word = UInt16(raw[2*i]) | (UInt16(raw[2*i+1]) << 8)
+                return Float(Int16(bitPattern: word)) / 32768
+            }
         }
-        busy = true
-        defer { busy = false }
-        clearDemo()
-        status = "识别并翻译中…"
-        do {
-            guard let audio else { throw PrototypeError.message("无法读取录音") }
-            let client = AzureClient(speechKey: speechKey, speechRegion: speechRegion,
-                                     translatorKey: translatorKey, translatorRegion: translatorRegion)
-            let result = try await client.translate(audio)
-            caption = Caption(original: result.original, translation: result.translation, target: result.target)
-            status = "翻译完成"
-            try session.updateApplicationContext([
-                "id": id, "original": result.original,
-                "translation": result.translation, "target": result.target
-            ])
-        } catch {
-            status = error.localizedDescription
-            try? session.updateApplicationContext(["id": id, "error": status])
+        Task { @MainActor in
+            guard self.running && self.runID == id else { return }
+            self.audioAt = Date()
+            for job in self.assembler.ingest(samples) { self.queue(job) }
+        }
+    }
+
+    private func beginSession(_ id: String) {
+        watchdog?.cancel()
+        runID = id
+        assembler = PhraseAssembler()
+        pending.removeAll()
+        captions.removeAll()
+        audioAt = Date()
+        running = true
+        status = "正在听"
+        watchdog = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                guard let self, self.runID == id, self.running else { return }
+                if Date().timeIntervalSince(self.audioAt) > 8 {
+                    self.endSession()
+                    self.notifyWatch("没有收到手表声音，请重新开始")
+                    return
+                }
+            }
+        }
+    }
+
+    private func endSession() {
+        running = false
+        watchdog?.cancel()
+        watchdog = nil
+        if let final = assembler.finish() { queue(final) }
+        status = "已停止"
+    }
+
+    private func notifyWatch(_ error: String) {
+        guard link.isReachable, !runID.isEmpty else { return }
+        link.sendMessage(["session": runID, "error": error], replyHandler: nil, errorHandler: nil)
+    }
+
+    private func queue(_ job: PhraseJob) {
+        pending.removeAll { !$0.final && ($0.id == job.id || !job.final) }
+        pending.append(job)
+        if pending.count > 6 { pending.removeFirst(pending.count - 6) }
+        guard !decoding else { return }
+        decoding = true
+        Task { await decodeQueue() }
+    }
+
+    private func decodeQueue() async {
+        defer { decoding = false }
+        while !pending.isEmpty {
+            let job = pending.removeFirst()
+            let current = runID
+            do {
+                guard let model else { return }
+                let opts = DecodingOptions(temperatureFallbackCount: 1, sampleLength: 128, detectLanguage: true,
+                                           skipSpecialTokens: true, withoutTimestamps: true)
+                let result: [TranscriptionResult] = try await model.transcribe(audioArray: job.samples, decodeOptions: opts)
+                guard current == runID, let first = result.first else { continue }
+                let text = result.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+                let containsHan = text.unicodeScalars.contains { (0x3400...0x9fff).contains($0.value) }
+                let source = containsHan || first.language == "zh" ? "zh" : first.language == "vi" ? "vi" : ""
+                guard !text.isEmpty, let translator = source == "zh" ? zhToVi : source == "vi" ? viToZh : nil else {
+                    if job.final, let idx = captions.firstIndex(where: { $0.id == job.id }), !captions[idx].final {
+                        let old = captions[idx]
+                        captions[idx] = Caption(id: old.id, source: old.source, original: old.original, translated: old.translated, final: true)
+                    }
+                    continue
+                }
+                let translated: String = try await withCheckedThrowingContinuation { (c: CheckedContinuation<String, Error>) in
+                    translator.translate(text) { output, error in
+                        if let output { c.resume(returning: output) }
+                        else { c.resume(throwing: error ?? LocalError.message("未生成译文")) }
+                    }
+                }
+                guard current == runID else { continue }
+                let caption = Caption(id: job.id, source: source, original: text, translated: translated, final: job.final)
+                if let i = captions.firstIndex(where: { $0.id == job.id }) { captions[i] = caption }
+                else { captions.append(caption) }
+                if captions.count > 80 { captions.removeFirst(captions.count - 80) }
+                if link.isReachable {
+                    link.sendMessage(["session": current, "segment": job.id, "source": source, "original": text,
+                                      "translated": translated, "final": job.final], replyHandler: nil, errorHandler: nil)
+                }
+            } catch {
+                if current == runID && running { status = "刚才没听清，仍在收音…" }
+            }
         }
     }
     #endif
 }
 
-private enum PrototypeError: LocalizedError {
+enum LocalError: LocalizedError {
     case message(String)
-    var errorDescription: String? {
-        switch self { case .message(let text): return text }
-    }
+    var errorDescription: String? { switch self { case .message(let text): return text } }
 }
 
 @main
 struct InterpreterApp: App {
     @StateObject private var model = Interpreter()
-
+    @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {
             #if os(watchOS)
             ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(model.demo ? "示例字幕" : model.status).font(.caption).foregroundStyle(.mint)
-                    if let caption = model.caption {
-                        Text(caption.original).font(.caption).foregroundStyle(.secondary)
-                        Text(caption.translation).font(.title3.bold())
-                        Button("播报", systemImage: "speaker.wave.2") { model.speak() }
+                VStack(alignment: .leading, spacing: 9) {
+                    Label(model.status, systemImage: model.running ? "circle.fill" : "waveform")
+                        .font(.caption2).foregroundStyle(model.running ? Color.blue : Color.secondary)
+                    if let latest = model.captions.last {
+                        Text(latest.original).font(.caption2).foregroundStyle(.secondary).lineLimit(3)
+                        Text(latest.translated).font(.title3.weight(.semibold)).lineLimit(4)
+                    } else if !model.running {
+                        Text("中越同传").font(.headline)
                     }
-                    Button(model.recording ? "结束这句" : "开始说话",
-                           systemImage: model.recording ? "stop.fill" : "mic.fill") {
+                    Button(model.running ? "停止" : "开始同传",
+                           systemImage: model.running ? "stop.fill" : "mic.fill") {
                         Task { await model.toggle() }
                     }
-                    .tint(.mint)
-                    .disabled(model.busy)
-                    if !model.recording && !model.busy {
-                        Button(model.demo ? "下一句示例" : "看字幕示例") { model.showDemo() }
-                    }
+                    .tint(model.running ? .gray : .blue).disabled(model.starting)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 6)
             }
-            .navigationTitle("中越同传")
             #else
             NavigationStack {
-                Form {
-                    Section("手表翻译") {
-                        Label(model.watchInstalled ? "已检测到 Watch App" : "尚未检测到 Watch App",
-                              systemImage: "applewatch")
-                        Text(model.watchInstalled
-                             ? "填好 Azure 配置后，在手表打开「中越同传」，点「开始说话」。试用时让 iPhone 保持此页打开。"
-                             : "打开 iPhone 的 Watch App，在「我的手表」里查看「中越同传」是否已安装。")
-                        Text(model.demo ? "示例字幕" : model.status)
-                        if let caption = model.caption {
-                            Text(caption.original).foregroundStyle(.secondary)
-                            Text(caption.translation).font(.title2.bold())
-                            Button("播报", systemImage: "speaker.wave.2") { model.speak() }
-                        }
-                        Button(model.demo ? "下一句示例" : "看字幕示例") { model.showDemo() }
-                            .disabled(model.busy)
-                    }
-                    Section("语音服务") {
-                        NavigationLink("配置 Azure 语音和翻译") {
-                            Form {
-                                TextField("Speech 区域（如 southeastasia）", text: $model.speechRegion)
-                                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                                SecureField("Speech 密钥", text: $model.speechKey)
-                                TextField("Translator 区域（全局资源可留空）", text: $model.translatorRegion)
-                                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                                SecureField("Translator 密钥", text: $model.translatorKey)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            Label(model.reachable ? "手表已连接" : "等待手表连接", systemImage: "applewatch")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            if !model.ready {
+                                Text(model.status).font(.body)
+                                if model.preparing { ProgressView() }
+                                else {
+                                    Button("准备离线模型") { Task { await model.prepare() } }
+                                        .buttonStyle(.borderedProminent)
+                                    Text("首次需用 Wi‑Fi 下载。之后翻译在本机运行。")
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                }
+                            } else if model.captions.isEmpty {
+                                Text(model.running ? "正在听…" : "在手表上点「开始同传」")
+                                    .font(.title3.weight(.medium))
+                                Text("试用时请保持手机 App 打开。")
+                                    .font(.footnote).foregroundStyle(.secondary)
                             }
-                            .navigationTitle("Azure 配置")
+                            ForEach(model.captions) { caption in
+                                VStack(alignment: .leading, spacing: 7) {
+                                    Text(caption.source == "zh" ? "中文" : "越南语")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                    Text(caption.original).font(.body).foregroundStyle(.secondary)
+                                    Text(caption.translated).font(.title3.weight(.semibold))
+                                    if !caption.final { Text("更新中").font(.caption2).foregroundStyle(.blue) }
+                                    Divider().padding(.top, 7)
+                                }
+                                .id(caption.id)
+                                .accessibilityElement(children: .combine)
+                            }
+                            if !model.captions.isEmpty {
+                                Text("Translated by Google").font(.caption2).foregroundStyle(.secondary)
+                            }
+                            if model.ready {
+                                Label(model.status, systemImage: model.running ? "circle.fill" : "circle")
+                                    .font(.caption).foregroundStyle(model.running ? Color.blue : Color.secondary)
+                            }
                         }
+                        .frame(maxWidth: 620, alignment: .leading)
+                        .padding(24)
                     }
+                    .onChange(of: model.captions.last?.id) { _, id in
+                        if let id { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .bottom) } }
+                    }
+                    .navigationTitle("实时字幕")
                 }
-                .navigationTitle("中越同传")
             }
+            .onChange(of: phase, initial: true) { _, value in model.setForeground(value == .active) }
             #endif
         }
     }

@@ -1,17 +1,12 @@
-# 中越同传 Apple Watch 原型
+# 中越同传 0.2.0 · 手表优先的离线试用版
 
-在手表上点「开始说话」，说完点「结束这句」。配对的 iPhone 收到录音后，分别按普通话和越南语识别，按识别置信度和文本语言线索选择翻译方向，然后把原文和译文发回手表。录满 12 秒会自动提交。可以点「播报」朗读上一句。
+1. 将 iPhone 和手表应用都签名并安装，使用同一个开发团队。最低版本 iOS 17 / watchOS 10。
+2. 在 iPhone App 点「准备离线模型」。首次请接 Wi-Fi，下载 WhisperKit 多语模型和 ML Kit 中越语言包。全部就绪以后不需要 Azure 或云 API。
+3. iPhone App 保持前台。在手表点一次「开始同传」，中越语轮流说。配对 iPhone 在本机做语音识别和文字翻译，自动判断方向。手表看最新译文，手机看双语字幕；一句中途字幕会改动。
+4. 整场结束才点「停止」。测试锁屏、手腕放下、较长会话、噪声、短语和价格前，不将原型视为稳定的同传工具。原型不做自动语音播报。ML Kit 离线翻译在两种非英语之间经英语转换，价格、数字及专有名词应核对。
 
-## 在仓库打包
+本机从源代码构建：Mac 上安装 Xcode、XcodeGen 和 CocoaPods，运行 `xcodegen generate && pod install`，打开 `WatchInterpreter.xcworkspace`。运行 `Interpreter`到 iPhone，再运行 `InterpreterWatch` 到配对的真机手表。GitHub Actions 的 Package prototype 上传未签名 IPA。
 
-把项目根目录的文件提交到 GitHub 仓库。GitHub Actions 的 **Package prototype** 会在源码或配置变更时运行，也支持从 Actions 页手动运行。成功后可下载 **WatchInterpreter-unsigned**，其中包含嵌入 Watch App 的未签名 IPA。安装到配对设备需要给 iPhone 和 Watch App 分别签名。
+此原型要验证：中文问价、越南语回价，再用中文接话，始终不触碰切换键；观察手表能否持续收音、两端字幕能否及时更新。字幕在本次 App 进程内保存，录音仅在配对设备间发送，不保存音频文件。
 
-## 用 Xcode 安装
-
-1. 在装有 Xcode 的 Mac 上执行 `brew install xcodegen`、`xcodegen generate`，打开 `WatchInterpreter.xcodeproj`。
-2. 给 Interpreter 和 InterpreterWatch 都选择同一个 Team。若默认包名已被占用，在 `project.yml` 中修改两个包名和 `WKCompanionAppBundleIdentifier`，重新执行 `xcodegen generate`，再选 Team。手表包名保留 iPhone 包名前缀。
-3. 在 Xcode 选择 iPhone 真机启动 Interpreter。安装手表端时，在 Xcode 选择 InterpreterWatch scheme 和配对的手表作为目标。若该 scheme 未显示，可在 Xcode 的 Manage Schemes 中创建。
-4. 打开 iPhone App，填写 Azure Speech 区域和密钥、Translator 区域和密钥。全局 Translator 资源的区域可留空。密钥只在本次 App 进程中保留。试用时保持 iPhone App 在前台。
-5. 用手表分别录制「这个多少钱？」和「Một trăm nghìn đồng」，看看第二句能否自动反向翻译。
-
-这版使用 WatchConnectivity 文件传输，送达时间由系统调度。音频会发给 Azure Speech 做两次识别，识别文本会发给 Azure Translator；因此需要联网及相应资源。自动方向是原型启发式，尤其需要测试短句和口音。当前交付范围为逐句字幕，未验证真机延迟、后台使用和签名安装。
+文字翻译：Translated by Google.

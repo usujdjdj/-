@@ -7,8 +7,12 @@ settings:
   base:
     SWIFT_VERSION: '5.0'
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: '0.1.1'
-    CURRENT_PROJECT_VERSION: '2'
+    MARKETING_VERSION: '0.2.0'
+    CURRENT_PROJECT_VERSION: '3'
+packages:
+  WhisperKit:
+    url: https://github.com/argmaxinc/WhisperKit.git
+    exactVersion: 0.14.1
 targets:
   Interpreter:
     type: application
@@ -22,6 +26,7 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         TARGETED_DEVICE_FAMILY: '1'
     dependencies:
+      - package: WhisperKit
       - target: InterpreterWatch
         embed: true
   InterpreterWatch:
@@ -35,10 +40,14 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: 中越同传
         INFOPLIST_KEY_WKApplication: YES
         INFOPLIST_KEY_WKCompanionAppBundleIdentifier: com.prototype.zhvi
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: 录制短句并发送给配对的 iPhone 翻译。
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: 收听中越对话并发送到配对的 iPhone，在本机生成双语字幕。
         TARGETED_DEVICE_FAMILY: '4'
 schemes:
   Interpreter:
     build:
       targets:
         Interpreter: all
+  InterpreterWatch:
+    build:
+      targets:
+        InterpreterWatch: all

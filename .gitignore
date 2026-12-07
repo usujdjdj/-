@@ -1,5 +1,7 @@
-/WatchInterpreter.xcodeproj/
-/build/
-/staging/
-*.ipa
 .DS_Store
+build/
+staging/
+Pods/
+WatchInterpreter.xcodeproj/
+WatchInterpreter.xcworkspace/
+*.ipa

@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - 'Sources/**'
+      - 'Tests/**'
+      - 'Podfile'
       - 'project.yml'
       - '.github/workflows/package.yml'
 
@@ -15,11 +17,16 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - name: Test automatic audio segmentation
+        run: |
+          swiftc Sources/PhraseAssembler.swift Tests/main.swift -o /tmp/phrase-checks
+          /tmp/phrase-checks
       - run: brew install xcodegen
       - run: xcodegen generate
+      - run: pod install
       - name: Build iPhone app with embedded Watch app
         run: |
-          xcodebuild -project WatchInterpreter.xcodeproj -scheme Interpreter \
+          xcodebuild -workspace WatchInterpreter.xcworkspace -scheme Interpreter \
             -configuration Release -destination 'generic/platform=iOS' \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
       - name: Package unsigned IPA
@@ -31,6 +38,6 @@ jobs:
           zip -qry ../WatchInterpreter-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: WatchInterpreter-unsigned
+          name: WatchInterpreter-offline-unsigned
           path: WatchInterpreter-unsigned.ipa
           if-no-files-found: error
