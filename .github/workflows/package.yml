@@ -37,6 +37,9 @@ jobs:
           test -d staging/Payload/Interpreter.app/Watch/InterpreterWatch.app
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons' staging/Payload/Interpreter.app/Info.plist
           test -s staging/Payload/Interpreter.app/Watch/InterpreterWatch.app/Assets.car
+          watch_plist=staging/Payload/Interpreter.app/Watch/InterpreterWatch.app/Info.plist
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes:0' "$watch_plist")" = audio
+          test "$(/usr/libexec/PlistBuddy -c 'Print :WKSupportsAlwaysOnDisplay' "$watch_plist")" = true
           cd staging
           zip -qry ../WatchInterpreter-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4

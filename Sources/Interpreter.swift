@@ -62,6 +62,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private var spokenSegments = Set<Int>()
     private var queuedSpeech = Set<ObjectIdentifier>()
     @Published var starting = false
+    @Published private(set) var lastFinalCaption: Caption?
 
     func toggle() async {
         if running { stop(); return }
@@ -98,6 +99,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             runID = id
             spokenSegments.removeAll()
             captions.removeAll()
+            lastFinalCaption = nil
             running = true
             status = "同传中"
         } catch {
@@ -159,6 +161,9 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             guard run == self.runID, self.running else { return }
             if let latest = self.captions.last, latest.id == id, latest.final && !caption.final { return }
             if id >= (self.captions.last?.id ?? -1) { self.captions = [caption] }
+            if caption.final && id >= (self.lastFinalCaption?.id ?? -1) {
+                self.lastFinalCaption = caption
+            }
             self.speakFinal(caption)
         }
     }
@@ -553,9 +558,30 @@ enum LocalError: LocalizedError {
 struct InterpreterApp: App {
     @StateObject private var model = Interpreter()
     @Environment(\.scenePhase) private var phase
+    #if os(watchOS)
+    @Environment(\.isLuminanceReduced) private var luminanceReduced
+    @Environment(\.redactionReasons) private var redactionReasons
+    #endif
     var body: some Scene {
         WindowGroup {
             #if os(watchOS)
+            if luminanceReduced && model.running {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("同传中", systemImage: "waveform")
+                        .font(.caption2.weight(.medium))
+                    if !redactionReasons.contains(.privacy),
+                       let caption = model.lastFinalCaption ?? model.captions.last {
+                        Text(caption.translated)
+                            .font(.headline.weight(.semibold))
+                            .lineLimit(5)
+                            .privacySensitive()
+                    } else {
+                        Text("抬腕查看字幕").font(.footnote)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .padding(.horizontal, 10)
+            } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 9) {
                     Label(model.status, systemImage: model.running ? "circle.fill" : "waveform")
@@ -589,6 +615,7 @@ struct InterpreterApp: App {
                 .disabled(model.starting)
                 .opacity(model.starting ? 0.5 : 1)
                 .frame(maxWidth: .infinity)
+            }
             }
             #else
             NavigationStack {
