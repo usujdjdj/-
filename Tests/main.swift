@@ -40,3 +40,8 @@ expect(!pause.isQuiet(now: 3), "Stale microphone activity must not trigger playb
 pause.observe(voiced: false, now: 3.0)
 expect(!pause.isQuiet(now: 3), "An audio gap must reset the pause timer")
 print("Playback pause checks passed")
+
+expect(CaptionScript.normalize("繁體中文，翻譯語音", language: "zh") == "繁体中文，翻译语音", "Chinese captions must use simplified characters")
+expect(CaptionScript.normalize("Hôm nay là thứ mấy?", language: "vi") == "Hôm nay là thứ mấy?", "Vietnamese accents must not change")
+expect(CaptionScript.normalize("今天星期几？", language: "zh") == "今天星期几？", "Existing simplified text must remain readable")
+print("Caption script checks passed")

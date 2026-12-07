@@ -18,9 +18,9 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Test automatic audio segmentation
+      - name: Test audio segmentation, playback timing and caption script
         run: |
-          swiftc Sources/PhraseAssembler.swift Tests/main.swift -o /tmp/phrase-checks
+          swiftc Sources/PhraseAssembler.swift Sources/CaptionScript.swift Tests/main.swift -o /tmp/phrase-checks
           /tmp/phrase-checks
       - run: brew install xcodegen
       - run: xcodegen generate

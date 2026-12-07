@@ -15,6 +15,13 @@ struct Caption: Identifiable, Codable {
     let original: String
     let translated: String
     let final: Bool
+
+    func withSimplifiedChinese() -> Caption {
+        Caption(id: id, source: source,
+                original: CaptionScript.normalize(original, language: source),
+                translated: CaptionScript.normalize(translated, language: source == "vi" ? "zh" : "vi"),
+                final: final)
+    }
 }
 
 @MainActor
@@ -565,13 +572,14 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                 }
                 guard current == runID else { continue }
                 let caption = Caption(id: job.id, source: source, original: text, translated: translated, final: job.final)
+                    .withSimplifiedChinese()
                 remember(caption, session: current)
                 if let i = captions.firstIndex(where: { $0.id == job.id }) { captions[i] = caption }
                 else { captions.append(caption) }
                 if captions.count > 80 { captions.removeFirst(captions.count - 80) }
                 if link.isReachable {
-                    link.sendMessage(["session": current, "segment": job.id, "source": source, "original": text,
-                                      "translated": translated, "final": job.final], replyHandler: nil, errorHandler: nil)
+                    link.sendMessage(["session": current, "segment": job.id, "source": source, "original": caption.original,
+                                      "translated": caption.translated, "final": job.final], replyHandler: nil, errorHandler: nil)
                 }
             } catch {
                 if current == runID && running { status = "刚才没听清，仍在收音…" }
@@ -822,7 +830,9 @@ enum ConversationStore {
     static func load() throws -> [SavedConversation] {
         let url = try location()
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-        return try JSONDecoder().decode([SavedConversation].self, from: Data(contentsOf: url))
+        return try JSONDecoder().decode([SavedConversation].self, from: Data(contentsOf: url)).map {
+            SavedConversation(id: $0.id, startedAt: $0.startedAt, lines: $0.lines.map { $0.withSimplifiedChinese() })
+        }
     }
 
     static func save(_ history: [SavedConversation]) throws {
