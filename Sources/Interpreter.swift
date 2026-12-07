@@ -54,9 +54,13 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private func connectionChanged(_ value: Bool) {
         reachable = value
         #if os(watchOS)
-        if !value, running { stop(send: false); status = "连接中断，请打开手机 App 后重试" }
-        else if value, !running { status = "检测手机已连接" }
-        else if !value { status = "请打开 iPhone 上的中越同传" }
+        if !value {
+            clearPhoneProbe()
+            if running { stop(send: false) }
+            status = "手机已断开"
+        } else if !running {
+            refreshPhoneConnection()
+        }
         #else
         if !value && running { endSession(); status = "手表连接已断开" }
         #endif
@@ -70,13 +74,56 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private var queuedSpeech = Set<ObjectIdentifier>()
     private var waitingSpeech: [(id: Int, utterance: AVSpeechUtterance)] = []
     private var playbackTask: Task<Void, Never>?
+    private var phoneProbeID: String?
+    private var phoneProbeTimeout: Task<Void, Never>?
     @Published var starting = false
     @Published private(set) var lastFinalCaption: Caption?
 
+    func refreshPhoneConnection() {
+        guard !running, !starting else { return }
+        guard link.activationState == .activated, link.isReachable else {
+            clearPhoneProbe()
+            status = "手机已断开"
+            return
+        }
+        guard phoneProbeID == nil else { return }
+        let nonce = UUID().uuidString
+        phoneProbeID = nonce
+        status = "正在检测手机…"
+        phoneProbeTimeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            self?.finishPhoneProbe(nonce, success: false)
+        }
+        link.sendMessage(["kind": "ping", "nonce": nonce], replyHandler: { [weak self] reply in
+            let matches = reply["kind"] as? String == "pong" && reply["nonce"] as? String == nonce
+            Task { @MainActor in self?.finishPhoneProbe(nonce, success: matches) }
+        }, errorHandler: { [weak self] _ in
+            Task { @MainActor in self?.finishPhoneProbe(nonce, success: false) }
+        })
+    }
+
+    private func clearPhoneProbe() {
+        phoneProbeID = nil
+        phoneProbeTimeout?.cancel()
+        phoneProbeTimeout = nil
+    }
+
+    private func finishPhoneProbe(_ nonce: String, success: Bool) {
+        guard phoneProbeID == nonce else { return }
+        clearPhoneProbe()
+        guard !running, !starting else { return }
+        status = success && link.isReachable ? "手机已连接" : "手机已断开"
+    }
+
     func toggle() async {
-        if running { stop(); return }
+        if running {
+            stop()
+            refreshPhoneConnection()
+            return
+        }
         guard !starting else { return }
-        guard link.isReachable else { status = "请打开 iPhone 上的中越同传"; return }
+        guard link.isReachable else { status = "手机已断开"; return }
+        clearPhoneProbe()
         starting = true
         defer { starting = false }
         guard await AVAudioApplication.requestRecordPermission() else {
@@ -433,6 +480,10 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String : Any],
                              replyHandler: @escaping ([String : Any]) -> Void) {
+        if message["kind"] as? String == "ping", let nonce = message["nonce"] as? String {
+            replyHandler(["kind": "pong", "nonce": nonce])
+            return
+        }
         guard message["kind"] as? String == "start", let id = message["session"] as? String else {
             replyHandler(["ready":false]); return
         }
@@ -606,6 +657,7 @@ struct InterpreterApp: App {
     var body: some Scene {
         WindowGroup {
             #if os(watchOS)
+            Group {
             if luminanceReduced && model.running {
                 VStack(alignment: .leading, spacing: 6) {
                     Label("同传中", systemImage: "waveform")
@@ -678,6 +730,10 @@ struct InterpreterApp: App {
                             .frame(maxWidth: .infinity)
                     }
                 }
+            }
+            }
+            .onChange(of: phase, initial: true) { _, value in
+                if value == .active { model.refreshPhoneConnection() }
             }
             #else
             NavigationStack {
