@@ -722,6 +722,7 @@ struct InterpreterApp: App {
     @Environment(\.isLuminanceReduced) private var luminanceReduced
     @Environment(\.redactionReasons) private var redactionReasons
     @State private var watchCaptionPosition: Int?
+    @State private var watchControlsHidden = false
     #else
     @State private var followLiveCaptions = true
     #endif
@@ -751,8 +752,13 @@ struct InterpreterApp: App {
                         if !model.running {
                             watchStatus
                         }
-                        if model.captions.isEmpty && !model.running {
-                            Text("中越同传").font(.headline)
+                        if model.captions.isEmpty {
+                            if model.running && watchControlsHidden {
+                                Text("正在听…").font(.headline)
+                                Text("轻点显示控制").font(.caption2).foregroundStyle(.secondary)
+                            } else if !model.running {
+                                Text("中越同传").font(.headline)
+                            }
                         }
                         ForEach(model.captions) { caption in
                             watchCaption(caption, latest: caption.id == model.captions.last?.id)
@@ -764,6 +770,12 @@ struct InterpreterApp: App {
                     .padding(.horizontal, 6)
                 }
                 .scrollPosition(id: $watchCaptionPosition, anchor: .bottom)
+                .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded {
+                    if watchControlsHidden { watchControlsHidden = false }
+                })
+                .accessibilityAction(named: Text("显示同传控件")) { watchControlsHidden = false }
+                .onChange(of: model.running) { _, _ in watchControlsHidden = false }
                 .onChange(of: model.captions.last?.id, initial: true) { previous, newest in
                     if newest == nil || watchCaptionPosition == nil || watchCaptionPosition == previous ||
                         !model.captions.contains(where: { $0.id == watchCaptionPosition }) {
@@ -771,24 +783,33 @@ struct InterpreterApp: App {
                     }
                 }
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    if model.running {
-                        HStack(spacing: 4) {
+                    if model.running && !watchControlsHidden {
+                        HStack(alignment: .top, spacing: 4) {
                             if let selected = watchCaptionPosition, let latest = model.captions.last, selected != latest.id {
                                 Button {
                                     watchCaptionPosition = latest.id
                                 } label: {
                                     Label("最新", systemImage: "arrow.down")
                                         .font(.caption2)
-                                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                                        .padding(.top, 6)
+                                        .frame(minWidth: 44, minHeight: 44, alignment: .topLeading)
                                 }
                                 .buttonStyle(.plain)
                                 .foregroundStyle(Color.blue)
                                 .accessibilityLabel("回到最新字幕")
                                 Spacer(minLength: 0)
                             } else {
-                                watchStatus
-                                    .lineLimit(2)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Button {
+                                    watchControlsHidden = true
+                                } label: {
+                                    watchStatus
+                                        .lineLimit(2)
+                                        .padding(.top, 6)
+                                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityHint("隐藏控制，不会停止同传；再轻点字幕恢复")
                             }
                             watchControl(running: true)
                         }
@@ -969,7 +990,8 @@ struct InterpreterApp: App {
                 .padding(.vertical, 5)
                 .foregroundStyle(running ? Color.primary : Color.blue)
                 .background((running ? Color.gray : Color.blue).opacity(0.22), in: Capsule())
-                .frame(minWidth: 44, minHeight: 44)
+                .padding(.top, running ? 2 : 0)
+                .frame(minWidth: 44, minHeight: 44, alignment: running ? .top : .center)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
