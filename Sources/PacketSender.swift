@@ -18,7 +18,7 @@ final class PacketSender: @unchecked Sendable {
         self.target = target
     }
 
-    func accept(_ buffer: AVAudioPCMBuffer) {
+    func accept(_ buffer: AVAudioPCMBuffer, muted: Bool) {
         guard session.isReachable else { packet.removeAll(keepingCapacity: true); return }
         let count = AVAudioFrameCount(ceil(Double(buffer.frameLength) * target.sampleRate / buffer.format.sampleRate)) + 128
         guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: count) else { return }
@@ -31,8 +31,9 @@ final class PacketSender: @unchecked Sendable {
             return buffer
         }
         guard error == nil, result != .error, let floats = out.floatChannelData?[0] else { return }
+        // Send silence during playback so the phone's audio session stays alive without hearing the Watch itself.
         let pcm = (0..<Int(out.frameLength)).map { i in
-            let value = floats[i].isFinite ? max(-1, min(1, floats[i])) : 0
+            let value = !muted && floats[i].isFinite ? max(-1, min(1, floats[i])) : 0
             return Int16(value * 32767).littleEndian
         }
         packet.append(pcm.withUnsafeBytes { Data($0) })
@@ -43,6 +44,32 @@ final class PacketSender: @unchecked Sendable {
             session.sendMessageData(message, replyHandler: nil, errorHandler: nil)
             packet.removeAll(keepingCapacity: true)
         }
+    }
+}
+
+final class WatchPlaybackGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var muted = false
+    private var releaseAfter: TimeInterval = 0
+
+    var isMuted: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return muted || ProcessInfo.processInfo.systemUptime < releaseAfter
+    }
+
+    func setMuted(_ value: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        muted = value
+        releaseAfter = value ? 0 : ProcessInfo.processInfo.systemUptime + 0.25
+    }
+
+    func reset() {
+        lock.lock()
+        defer { lock.unlock() }
+        muted = false
+        releaseAfter = 0
     }
 }
 #endif

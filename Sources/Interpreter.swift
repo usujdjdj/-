@@ -2,6 +2,7 @@ import SwiftUI
 import AVFoundation
 import WatchConnectivity
 #if os(iOS)
+import UIKit
 import WhisperKit
 import MLKitTranslate
 import MLKitCommon
@@ -55,6 +56,10 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     #if os(watchOS)
     private var engine: AVAudioEngine?
+    private let speech = AVSpeechSynthesizer()
+    private let playbackGate = WatchPlaybackGate()
+    private var spokenSegments = Set<Int>()
+    private var queuedSpeech = Set<ObjectIdentifier>()
     @Published var starting = false
 
     func toggle() async {
@@ -71,7 +76,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             let reply = try await beginOnPhone(id)
             guard reply else { status = "请先在 iPhone 准备离线模型"; return }
             let audio = AVAudioSession.sharedInstance()
-            try audio.setCategory(.record, mode: .default)
+            try audio.setCategory(.playAndRecord, mode: .default)
+            speech.delegate = self
             try audio.setActive(true)
             let engine = AVAudioEngine()
             let input = engine.inputNode
@@ -83,12 +89,14 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                 throw LocalError.message("手表麦克风不可用")
             }
             let sender = PacketSender(session: link, id: id, converter: converter, target: target)
+            let gate = playbackGate
             input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
-                sender.accept(buffer)
+                sender.accept(buffer, muted: gate.isMuted)
             }
             self.engine = engine
             try engine.start()
             runID = id
+            spokenSegments.removeAll()
             captions.removeAll()
             running = true
             status = "同传中"
@@ -109,6 +117,9 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     func stop(send: Bool = true) {
+        queuedSpeech.removeAll()
+        speech.stopSpeaking(at: .immediate)
+        playbackGate.reset()
         if let engine { engine.inputNode.removeTap(onBus: 0); engine.stop() }
         engine = nil
         try? AVAudioSession.sharedInstance().setActive(false)
@@ -134,11 +145,34 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
               let translated = message["translated"] as? String else { return }
         let caption = Caption(id: id, source: source, original: original, translated: translated, final: message["final"] as? Bool ?? false)
         Task { @MainActor in
-            guard run == self.runID, id >= (self.captions.last?.id ?? -1) else { return }
-            self.captions = [caption]
+            guard run == self.runID, self.running else { return }
+            if let latest = self.captions.last, latest.id == id, latest.final && !caption.final { return }
+            if id >= (self.captions.last?.id ?? -1) { self.captions = [caption] }
+            self.speakFinal(caption)
         }
     }
 
+    private func speakFinal(_ caption: Caption) {
+        guard caption.final, !caption.translated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              spokenSegments.insert(caption.id).inserted else { return }
+        let target = caption.source == "zh" ? "vi-VN" : "zh-CN"
+        guard let voice = AVSpeechSynthesisVoice(language: target) else {
+            status = caption.source == "zh" ? "越南语语音不可用" : "中文语音不可用"
+            return
+        }
+        let utterance = AVSpeechUtterance(string: caption.translated)
+        utterance.voice = voice
+        queuedSpeech.insert(ObjectIdentifier(utterance))
+        playbackGate.setMuted(true)
+        status = "正在播报"
+        speech.speak(utterance)
+    }
+
+    private func speechEnded(_ id: ObjectIdentifier) {
+        guard queuedSpeech.remove(id) != nil, queuedSpeech.isEmpty else { return }
+        playbackGate.setMuted(false)
+        if running { status = "同传中" }
+    }
     #else
     @Published var preparing = false
     @Published var foreground = false
@@ -150,6 +184,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private var decoding = false
     private var audioAt = Date.distantPast
     private var watchdog: Task<Void, Never>?
+    private var previousIdleTimerSetting: Bool?
 
     func setForeground(_ value: Bool) {
         foreground = value
@@ -246,6 +281,10 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         audioAt = Date()
         running = true
         status = "正在听"
+        if previousIdleTimerSetting == nil {
+            previousIdleTimerSetting = UIApplication.shared.isIdleTimerDisabled
+        }
+        UIApplication.shared.isIdleTimerDisabled = true
         watchdog = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
@@ -260,6 +299,10 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     private func endSession() {
+        if let previousIdleTimerSetting {
+            UIApplication.shared.isIdleTimerDisabled = previousIdleTimerSetting
+            self.previousIdleTimerSetting = nil
+        }
         running = false
         watchdog?.cancel()
         watchdog = nil
@@ -412,3 +455,17 @@ struct InterpreterApp: App {
         }
     }
 }
+
+#if os(watchOS)
+extension Interpreter: AVSpeechSynthesizerDelegate {
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
+        Task { @MainActor in self.speechEnded(id) }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
+        Task { @MainActor in self.speechEnded(id) }
+    }
+}
+#endif
