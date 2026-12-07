@@ -13,7 +13,7 @@ for _ in 0..<18 { jobs += a.ingest(speech) }
 expect(jobs.contains(where: { !$0.final && $0.id == 0 }), "Show a draft before the speaker stops")
 for _ in 0..<6 { jobs += a.ingest(quiet) }
 expect(!jobs.contains(where: { $0.final }), "A short mid-sentence pause must not finalize")
-for _ in 0..<5 { jobs += a.ingest(quiet) }
+for _ in 0..<2 { jobs += a.ingest(quiet) }
 expect(jobs.filter { $0.final }.count == 1, "One final update per phrase")
 expect(jobs.last?.id == 0, "Final must replace its draft")
 for _ in 0..<6 { _ = a.ingest(speech) }
@@ -24,7 +24,7 @@ var b = PhraseAssembler()
 var long = [PhraseJob]()
 for _ in 0..<150 { long += b.ingest(speech) }
 expect(long.contains(where: { $0.final }), "Long speech must be split automatically")
-expect(long.allSatisfy { $0.samples.count <= 192_000 }, "Bound the decoded audio window")
+expect(long.allSatisfy { $0.samples.count <= 120_000 }, "Bound the decoded audio window")
 print("Phrase assembler checks passed")
 
 var pause = SpeechPauseWindow()

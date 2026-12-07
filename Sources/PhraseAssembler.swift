@@ -36,7 +36,7 @@ struct PhraseAssembler {
             if voice { voicedCount += block.count; quietCount = 0 }
             else { quietCount += block.count }
 
-            if quietCount >= 16_800 || rolling.count >= 192_000 {
+            if quietCount >= 12_800 || rolling.count >= 120_000 {
                 if let job = finish() { output.append(job) }
             } else if voicedCount >= 16_000, rolling.count - lastDraft >= 19_200 {
                 lastDraft = rolling.count

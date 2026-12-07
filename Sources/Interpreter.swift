@@ -9,7 +9,7 @@ import MLKitTranslate
 import MLKitCommon
 #endif
 
-struct Caption: Identifiable, Codable {
+struct Caption: Identifiable, Codable, Hashable {
     let id: Int
     let source: String
     let original: String
@@ -63,6 +63,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
         #else
         if !value && running { endSession(); status = "手表连接已断开" }
+        if value { publishWatchSpeechSetting() }
         #endif
     }
 
@@ -74,6 +75,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private var queuedSpeech = Set<ObjectIdentifier>()
     private var waitingSpeech: [(id: Int, utterance: AVSpeechUtterance)] = []
     private var playbackTask: Task<Void, Never>?
+    private var watchSpeechEnabled = true
+    private var watchSpeechRevision = -Double.infinity
     private var phoneProbeID: String?
     private var phoneProbeTimeout: Task<Void, Never>?
     @Published var starting = false
@@ -168,16 +171,22 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     private func beginOnPhone(_ id: String) async throws {
         for _ in 0..<16 {
-            let result = try await withCheckedThrowingContinuation { (c: CheckedContinuation<(Bool, Bool, String), Error>) in
+            let result = try await withCheckedThrowingContinuation { (c: CheckedContinuation<(Bool, Bool, String, Bool?, Double?), Error>) in
                 link.sendMessage(["kind":"start", "session":id], replyHandler: { reply in
                     c.resume(returning: (reply["ready"] as? Bool == true,
                                          reply["loading"] as? Bool == true,
-                                         reply["reason"] as? String ?? "请先在 iPhone 准备离线模型"))
+                                         reply["reason"] as? String ?? "请先在 iPhone 准备离线模型",
+                                         reply["speechEnabled"] as? Bool, reply["speechRevision"] as? Double))
                 }, errorHandler: { _ in
                     c.resume(throwing: LocalError.message("没能唤醒 iPhone，请确认手机在附近"))
                 })
             }
-            if result.0 { return }
+            if result.0 {
+                if let enabled = result.3, let revision = result.4 {
+                    applySpeechSetting(enabled, revision: revision)
+                }
+                return
+            }
             guard result.1 else { throw LocalError.message(result.2) }
             status = "iPhone 正在加载离线模型…"
             try await Task.sleep(for: .seconds(1))
@@ -202,7 +211,38 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
     }
 
+    private func applySpeechSetting(_ enabled: Bool, revision: Double) {
+        guard revision.isFinite, revision >= watchSpeechRevision else { return }
+        watchSpeechRevision = revision
+        guard watchSpeechEnabled != enabled else { return }
+        watchSpeechEnabled = enabled
+        if !enabled {
+            let wasSpeaking = !queuedSpeech.isEmpty
+            playbackTask?.cancel()
+            playbackTask = nil
+            waitingSpeech.removeAll()
+            queuedSpeech.removeAll()
+            if wasSpeaking {
+                speech.stopSpeaking(at: .immediate)
+                playbackGate.finishPlayback()
+                if running { status = "同传中" }
+            }
+        }
+    }
+
+    nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String : Any]) {
+        guard let enabled = applicationContext["speechEnabled"] as? Bool,
+              let revision = applicationContext["speechRevision"] as? Double else { return }
+        Task { @MainActor in self.applySpeechSetting(enabled, revision: revision) }
+    }
+
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String : Any]) {
+        if message["kind"] as? String == "speechPreference",
+           let enabled = message["speechEnabled"] as? Bool,
+           let revision = message["speechRevision"] as? Double {
+            Task { @MainActor in self.applySpeechSetting(enabled, revision: revision) }
+            return
+        }
         guard let run = message["session"] as? String else { return }
         if let error = message["error"] as? String {
             Task { @MainActor in
@@ -235,7 +275,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     private func speakFinal(_ caption: Caption) {
         guard caption.final, !caption.translated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              spokenSegments.insert(caption.id).inserted else { return }
+              spokenSegments.insert(caption.id).inserted, watchSpeechEnabled else { return }
         let target = caption.source == "zh" ? "vi-VN" : "zh-CN"
         guard let voice = AVSpeechSynthesisVoice(language: target) else {
             status = caption.source == "zh" ? "越南语语音不可用" : "中文语音不可用"
@@ -248,7 +288,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     private func scheduleSpeech() {
-        guard running, playbackTask == nil, queuedSpeech.isEmpty, !waitingSpeech.isEmpty else { return }
+        guard running, watchSpeechEnabled, playbackTask == nil, queuedSpeech.isEmpty, !waitingSpeech.isEmpty else { return }
         playbackTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self, self.running else { return }
@@ -279,6 +319,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     @Published var preparing = false
     @Published private(set) var modelProgress: Double?
     @Published var foreground = false
+    @Published private(set) var watchPlaybackEnabled = UserDefaults.standard.object(forKey: "watchPlaybackEnabled") as? Bool ?? true
+    private var watchPlaybackRevision = UserDefaults.standard.double(forKey: "watchPlaybackRevision")
     private var didCheckOnOpen = false
     private var modelIssue = "请先在 iPhone 准备离线模型"
     private var model: WhisperKit?
@@ -475,6 +517,31 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
     }
 
+    func toggleWatchPlayback() {
+        watchPlaybackEnabled.toggle()
+        watchPlaybackRevision = max(Date().timeIntervalSince1970, watchPlaybackRevision + 0.001)
+        UserDefaults.standard.set(watchPlaybackEnabled, forKey: "watchPlaybackEnabled")
+        UserDefaults.standard.set(watchPlaybackRevision, forKey: "watchPlaybackRevision")
+        publishWatchSpeechPreferenceAndNotify()
+    }
+
+    private var watchSpeechPreference: [String: Any] {
+        ["speechEnabled": watchPlaybackEnabled, "speechRevision": watchPlaybackRevision]
+    }
+
+    private func publishWatchSpeechSetting() {
+        guard link.activationState == .activated else { return }
+        try? link.updateApplicationContext(watchSpeechPreference)
+    }
+
+    private func publishWatchSpeechPreferenceAndNotify() {
+        publishWatchSpeechSetting()
+        guard link.isReachable else { return }
+        var message = watchSpeechPreference
+        message["kind"] = "speechPreference"
+        link.sendMessage(message, replyHandler: nil, errorHandler: nil)
+    }
+
     nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
     nonisolated func sessionDidDeactivate(_ session: WCSession) { session.activate() }
 
@@ -490,7 +557,9 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         Task { @MainActor in
             if self.ready {
                 if !self.running || self.runID != id { self.beginSession(id) }
-                replyHandler(["ready":true])
+                var response = self.watchSpeechPreference
+                response["ready"] = true
+                replyHandler(response)
             } else if self.preparing {
                 replyHandler(["ready":false, "loading":true])
             } else if !self.cachedModelFailed {
@@ -653,6 +722,8 @@ struct InterpreterApp: App {
     @Environment(\.isLuminanceReduced) private var luminanceReduced
     @Environment(\.redactionReasons) private var redactionReasons
     @State private var watchCaptionPosition: Int?
+    #else
+    @State private var followLiveCaptions = true
     #endif
     var body: some Scene {
         WindowGroup {
@@ -739,7 +810,7 @@ struct InterpreterApp: App {
             NavigationStack {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 20) {
+                        LazyVStack(alignment: .leading, spacing: 14) {
                             Label(model.reachable ? "手表已连接" : "等待手表连接", systemImage: "applewatch")
                                 .font(.subheadline).foregroundStyle(.secondary)
                             if !model.ready {
@@ -762,34 +833,71 @@ struct InterpreterApp: App {
                                 Text("试用时请保持手机 App 打开。")
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
-                            ForEach(model.captions) { caption in
-                                VStack(alignment: .leading, spacing: 7) {
-                                    Text(caption.source == "zh" ? "中文" : "越南语")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                    Text(caption.original).font(.body).foregroundStyle(.secondary)
-                                    Text(caption.translated).font(.title3.weight(.semibold))
-                                    if !caption.final { Text("更新中").font(.caption2).foregroundStyle(.blue) }
-                                    Divider().padding(.top, 7)
-                                }
-                                .id(caption.id)
-                                .accessibilityElement(children: .combine)
-                            }
-                            if !model.captions.isEmpty {
-                                Text("Translated by Google").font(.caption2).foregroundStyle(.secondary)
-                            }
                             if model.ready {
-                                Label(model.status, systemImage: model.running ? "circle.fill" : "circle")
-                                    .font(.caption).foregroundStyle(model.running ? Color.blue : Color.secondary)
+                                HStack {
+                                    Label(model.status, systemImage: model.running ? "circle.fill" : "circle")
+                                        .font(.caption).foregroundStyle(model.running ? Color.blue : Color.secondary)
+                                    Spacer()
+                                    if !model.captions.isEmpty {
+                                        Text("Translated by Google").font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                }
                             }
+                            ForEach(model.captions) { caption in
+                                iphoneCaption(caption, latest: caption.id == model.captions.last?.id)
+                            }
+                            Color.clear
+                                .frame(height: 1)
+                                .accessibilityHidden(true)
+                                .id("iphone-live-bottom")
                         }
                         .frame(maxWidth: 620, alignment: .leading)
-                        .padding(24)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
                     }
-                    .onChange(of: model.captions.last?.id) { _, id in
-                        if let id { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .bottom) } }
+                    .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { gesture in
+                        if !model.captions.isEmpty && gesture.translation.height > 12 &&
+                            gesture.translation.height > abs(gesture.translation.width) {
+                            followLiveCaptions = false
+                        }
+                    })
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if !followLiveCaptions && !model.captions.isEmpty {
+                            Button {
+                                followLiveCaptions = true
+                                withAnimation(.easeOut(duration: 0.18)) {
+                                    proxy.scrollTo("iphone-live-bottom", anchor: .bottom)
+                                }
+                            } label: {
+                                Label("回到最新", systemImage: "arrow.down")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .padding(.vertical, 5)
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .onChange(of: model.running) { _, running in
+                        if running { followLiveCaptions = true }
+                    }
+                    .task(id: model.captions.last) {
+                        guard model.captions.last != nil, followLiveCaptions else { return }
+                        do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
+                        guard followLiveCaptions, !Task.isCancelled else { return }
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            proxy.scrollTo("iphone-live-bottom", anchor: .bottom)
+                        }
                     }
                     .navigationTitle("实时字幕")
                     .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button {
+                                model.toggleWatchPlayback()
+                            } label: {
+                                Image(systemName: model.watchPlaybackEnabled ? "speaker.wave.2" : "speaker.slash")
+                            }
+                            .accessibilityLabel("手表播报")
+                            .accessibilityValue(model.watchPlaybackEnabled ? "已开启" : "已关闭")
+                        }
                         ToolbarItem(placement: .topBarTrailing) {
                             NavigationLink("历史记录") { ConversationHistory(model: model) }
                         }
@@ -803,6 +911,27 @@ struct InterpreterApp: App {
             #endif
         }
     }
+
+    #if os(iOS)
+    private func iphoneCaption(_ caption: Caption, latest: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(caption.source == "zh" ? "中文 → 越南语" : "越南语 → 中文")
+                    .font(.caption).foregroundStyle(.secondary)
+                if !caption.final {
+                    Text("更新中").font(.caption2).foregroundStyle(Color.blue)
+                }
+            }
+            Text(caption.original).font(.subheadline).foregroundStyle(.secondary).lineSpacing(3)
+            Text(caption.translated).font(.title3.weight(.semibold)).lineSpacing(3)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(13)
+        .background(latest ? Color.blue.opacity(0.08) : Color(uiColor: .secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 13))
+        .accessibilityElement(children: .combine)
+    }
+    #endif
 
     #if os(watchOS)
     private var watchStatus: some View {
