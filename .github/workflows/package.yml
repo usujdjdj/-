@@ -40,6 +40,10 @@ jobs:
           watch_plist=staging/Payload/Interpreter.app/Watch/InterpreterWatch.app/Info.plist
           test "$(/usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes:0' "$watch_plist")" = audio
           test "$(/usr/libexec/PlistBuddy -c 'Print :WKSupportsAlwaysOnDisplay' "$watch_plist")" = true
+          iphone_plist=staging/Payload/Interpreter.app/Info.plist
+          for key in CFBundleShortVersionString CFBundleVersion; do
+            test "$(/usr/libexec/PlistBuddy -c "Print :$key" "$watch_plist")" = "$(/usr/libexec/PlistBuddy -c "Print :$key" "$iphone_plist")"
+          done
           cd staging
           zip -qry ../WatchInterpreter-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4

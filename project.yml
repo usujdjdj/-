@@ -37,6 +37,8 @@ targets:
     info:
       path: Artwork/Watch/Info.plist
       properties:
+        CFBundleShortVersionString: '$(MARKETING_VERSION)'
+        CFBundleVersion: '$(CURRENT_PROJECT_VERSION)'
         CFBundleDisplayName: 中越同传
         WKApplication: true
         WKCompanionAppBundleIdentifier: com.prototype.zhvi
