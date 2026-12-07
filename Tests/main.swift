@@ -45,3 +45,10 @@ expect(CaptionScript.normalize("繁體中文，翻譯語音", language: "zh") ==
 expect(CaptionScript.normalize("Hôm nay là thứ mấy?", language: "vi") == "Hôm nay là thứ mấy?", "Vietnamese accents must not change")
 expect(CaptionScript.normalize("今天星期几？", language: "zh") == "今天星期几？", "Existing simplified text must remain readable")
 print("Caption script checks passed")
+
+expect(WatchSpeechLanguage.mandarin.matches("zh-CN"), "Recognize Mandarin voice locale")
+expect(!WatchSpeechLanguage.mandarin.matches("zh-HK"), "Do not pick Cantonese for Mandarin")
+expect(WatchSpeechLanguage.vietnamese.matches("vi_VN"), "Recognize Vietnamese voice locale")
+expect(!WatchSpeechLanguage.vietnamese.matches("en-US"), "Never offer an English voice for Vietnamese")
+expect(WatchSpeechRate.relaxed.multiplier < WatchSpeechRate.natural.multiplier, "Slower preset must reduce rate")
+print("Watch voice selection checks passed")

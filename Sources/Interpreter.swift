@@ -103,6 +103,10 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private var waitingSpeech: [(id: Int, utterance: AVSpeechUtterance)] = []
     private var playbackTask: Task<Void, Never>?
     private var watchSpeechEnabled = true
+    @Published private(set) var watchVoiceChoices = UserDefaults.standard.dictionary(forKey: "watchVoiceChoices") as? [String: String] ?? [:]
+    @Published private(set) var watchVoiceRate = WatchSpeechRate(rawValue: UserDefaults.standard.string(forKey: "watchVoiceRate") ?? "") ?? .natural
+    @Published private(set) var installedSpeechVoices: [AVSpeechSynthesisVoice] = []
+    private var didReadInstalledSpeechVoices = false
     private var watchSpeechRevision = -Double.infinity
     private var phoneProbeID: String?
     private var phoneProbeTimeout: Task<Void, Never>?
@@ -310,15 +314,60 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private func speakFinal(_ caption: Caption) {
         guard caption.final, !caption.translated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               spokenSegments.insert(caption.id).inserted, watchSpeechEnabled else { return }
-        let target = caption.source == "zh" ? "vi-VN" : "zh-CN"
-        guard let voice = AVSpeechSynthesisVoice(language: target) else {
+        let target: WatchSpeechLanguage = caption.source == "zh" ? .vietnamese : .mandarin
+        guard let voice = voiceForWatch(target) else {
             status = caption.source == "zh" ? "越南语语音不可用" : "中文语音不可用"
             return
         }
         let utterance = AVSpeechUtterance(string: caption.translated)
         utterance.voice = voice
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * watchVoiceRate.multiplier
+        utterance.postUtteranceDelay = 0.12
         waitingSpeech.append((caption.id, utterance))
         scheduleSpeech()
+    }
+
+    func refreshInstalledSpeechVoices() {
+        installedSpeechVoices = AVSpeechSynthesisVoice.speechVoices()
+        didReadInstalledSpeechVoices = true
+    }
+
+    func watchVoiceOptions(_ language: WatchSpeechLanguage) -> [AVSpeechSynthesisVoice] {
+        installedSpeechVoices.filter { language.matches($0.language) }.sorted { left, right in
+            if left.quality != right.quality { return left.quality.rawValue > right.quality.rawValue }
+            let leftExact = left.language.caseInsensitiveCompare(language.rawValue) == .orderedSame
+            let rightExact = right.language.caseInsensitiveCompare(language.rawValue) == .orderedSame
+            if leftExact != rightExact { return leftExact }
+            return left.name.localizedStandardCompare(right.name) == .orderedAscending
+        }
+    }
+
+    func chooseWatchVoice(_ id: String, language: WatchSpeechLanguage) {
+        if id.isEmpty { watchVoiceChoices.removeValue(forKey: language.rawValue) }
+        else if watchVoiceOptions(language).contains(where: { $0.identifier == id }) {
+            watchVoiceChoices[language.rawValue] = id
+        }
+        UserDefaults.standard.set(watchVoiceChoices, forKey: "watchVoiceChoices")
+    }
+
+    func chooseWatchSpeechRate(_ rate: WatchSpeechRate) {
+        watchVoiceRate = rate
+        UserDefaults.standard.set(rate.rawValue, forKey: "watchVoiceRate")
+    }
+
+    private func voiceForWatch(_ language: WatchSpeechLanguage) -> AVSpeechSynthesisVoice? {
+        if !didReadInstalledSpeechVoices { refreshInstalledSpeechVoices() }
+        if let id = watchVoiceChoices[language.rawValue],
+           let voice = AVSpeechSynthesisVoice(identifier: id), language.matches(voice.language) {
+            return voice
+        }
+        if let best = watchVoiceOptions(language).first, best.quality.rawValue > 1 {
+            return best
+        }
+        if let fallback = AVSpeechSynthesisVoice(language: language.rawValue), language.matches(fallback.language) {
+            return fallback
+        }
+        return watchVoiceOptions(language).first
     }
 
     private func scheduleSpeech() {
@@ -769,6 +818,7 @@ struct InterpreterApp: App {
     @Environment(\.redactionReasons) private var redactionReasons
     @State private var watchCaptionPosition: Int?
     @State private var watchControlsHidden = false
+    @State private var watchVoiceSettingsPresented = false
     #else
     @State private var followLiveCaptions = true
     #endif
@@ -805,6 +855,18 @@ struct InterpreterApp: App {
                             } else if !model.running {
                                 Text("中越同传").font(.headline)
                             }
+                        }
+                        if !model.running {
+                            Button {
+                                model.refreshInstalledSpeechVoices()
+                                watchVoiceSettingsPresented = true
+                            } label: {
+                                Label("播报声音", systemImage: "waveform")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                            .disabled(model.starting)
                         }
                         ForEach(model.captions) { caption in
                             watchCaption(caption, latest: caption.id == model.captions.last?.id)
@@ -872,6 +934,9 @@ struct InterpreterApp: App {
             }
             .onChange(of: phase, initial: true) { _, value in
                 if value == .active { model.refreshPhoneConnection() }
+            }
+            .sheet(isPresented: $watchVoiceSettingsPresented) {
+                WatchVoiceSettings(model: model)
             }
             #else
             NavigationStack {
@@ -1067,6 +1132,52 @@ struct InterpreterApp: App {
 }
 
 #if os(watchOS)
+struct WatchVoiceSettings: View {
+    @ObservedObject var model: Interpreter
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(WatchSpeechLanguage.allCases) { language in
+                    Section(language.title) {
+                        let voices = model.watchVoiceOptions(language)
+                        if voices.isEmpty {
+                            Text("未发现可选音色，使用系统默认。").font(.caption2)
+                        } else {
+                            Picker("音色", selection: voiceSelection(language)) {
+                                Text("自动选择").tag("")
+                                ForEach(voices, id: \.identifier) { voice in
+                                    Text(voice.name + (voice.quality.rawValue > 1 ? " · 高音质" : ""))
+                                        .tag(voice.identifier)
+                                }
+                            }
+                        }
+                    }
+                }
+                Section("语速") {
+                    Picker("语速", selection: Binding(get: { model.watchVoiceRate }, set: { model.chooseWatchSpeechRate($0) })) {
+                        ForEach(WatchSpeechRate.allCases) { rate in Text(rate.label).tag(rate) }
+                    }
+                }
+            }
+            .navigationTitle("播报声音")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func voiceSelection(_ language: WatchSpeechLanguage) -> Binding<String> {
+        Binding(get: {
+            let selected = model.watchVoiceChoices[language.rawValue] ?? ""
+            return model.watchVoiceOptions(language).contains { $0.identifier == selected } ? selected : ""
+        }, set: { model.chooseWatchVoice($0, language: language) })
+    }
+}
+
 extension Interpreter: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
