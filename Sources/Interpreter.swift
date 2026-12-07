@@ -9,6 +9,30 @@ import MLKitTranslate
 import MLKitCommon
 #endif
 
+enum WatchCaptionTheme: String, CaseIterable, Identifiable {
+    case navy, charcoal, paper
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .navy: return "深蓝底白字"
+        case .charcoal: return "黑底白字"
+        case .paper: return "米白底黑字"
+        }
+    }
+
+    var card: Color {
+        switch self {
+        case .navy: return Color(red: 0.06, green: 0.14, blue: 0.24)
+        case .charcoal: return Color(white: 0.10)
+        case .paper: return Color(red: 0.96, green: 0.94, blue: 0.88)
+        }
+    }
+
+    var mainText: Color { self == .paper ? Color(white: 0.10) : .white }
+    var sourceText: Color { self == .paper ? Color(white: 0.31) : Color(white: 0.80) }
+}
+
 struct Caption: Identifiable, Codable, Hashable {
     let id: Int
     let source: String
@@ -31,6 +55,9 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     @Published var running = false
     @Published var ready = false
     @Published var reachable = false
+    @Published private(set) var watchCaptionTheme = WatchCaptionTheme(
+        rawValue: UserDefaults.standard.string(forKey: "watchCaptionTheme") ?? ""
+    ) ?? .navy
     let link = WCSession.default
     var runID = ""
 
@@ -171,19 +198,20 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     private func beginOnPhone(_ id: String) async throws {
         for _ in 0..<16 {
-            let result = try await withCheckedThrowingContinuation { (c: CheckedContinuation<(Bool, Bool, String, Bool?, Double?), Error>) in
+            let result = try await withCheckedThrowingContinuation { (c: CheckedContinuation<(Bool, Bool, String, Bool?, Double?, String?), Error>) in
                 link.sendMessage(["kind":"start", "session":id], replyHandler: { reply in
                     c.resume(returning: (reply["ready"] as? Bool == true,
                                          reply["loading"] as? Bool == true,
                                          reply["reason"] as? String ?? "请先在 iPhone 准备离线模型",
-                                         reply["speechEnabled"] as? Bool, reply["speechRevision"] as? Double))
+                                         reply["speechEnabled"] as? Bool, reply["speechRevision"] as? Double,
+                                         reply["captionTheme"] as? String))
                 }, errorHandler: { _ in
                     c.resume(throwing: LocalError.message("没能唤醒 iPhone，请确认手机在附近"))
                 })
             }
             if result.0 {
                 if let enabled = result.3, let revision = result.4 {
-                    applySpeechSetting(enabled, revision: revision)
+                    applyWatchSettings(enabled, theme: result.5, revision: revision)
                 }
                 return
             }
@@ -211,9 +239,13 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
     }
 
-    private func applySpeechSetting(_ enabled: Bool, revision: Double) {
+    private func applyWatchSettings(_ enabled: Bool, theme: String?, revision: Double) {
         guard revision.isFinite, revision >= watchSpeechRevision else { return }
         watchSpeechRevision = revision
+        if let theme, let choice = WatchCaptionTheme(rawValue: theme), choice != watchCaptionTheme {
+            watchCaptionTheme = choice
+            UserDefaults.standard.set(choice.rawValue, forKey: "watchCaptionTheme")
+        }
         guard watchSpeechEnabled != enabled else { return }
         watchSpeechEnabled = enabled
         if !enabled {
@@ -233,14 +265,16 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String : Any]) {
         guard let enabled = applicationContext["speechEnabled"] as? Bool,
               let revision = applicationContext["speechRevision"] as? Double else { return }
-        Task { @MainActor in self.applySpeechSetting(enabled, revision: revision) }
+        let theme = applicationContext["captionTheme"] as? String
+        Task { @MainActor in self.applyWatchSettings(enabled, theme: theme, revision: revision) }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String : Any]) {
         if message["kind"] as? String == "speechPreference",
            let enabled = message["speechEnabled"] as? Bool,
            let revision = message["speechRevision"] as? Double {
-            Task { @MainActor in self.applySpeechSetting(enabled, revision: revision) }
+            let theme = message["captionTheme"] as? String
+            Task { @MainActor in self.applyWatchSettings(enabled, theme: theme, revision: revision) }
             return
         }
         guard let run = message["session"] as? String else { return }
@@ -519,14 +553,26 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     func toggleWatchPlayback() {
         watchPlaybackEnabled.toggle()
-        watchPlaybackRevision = max(Date().timeIntervalSince1970, watchPlaybackRevision + 0.001)
         UserDefaults.standard.set(watchPlaybackEnabled, forKey: "watchPlaybackEnabled")
+        publishUpdatedWatchSettings()
+    }
+
+    func selectWatchCaptionTheme(_ choice: WatchCaptionTheme) {
+        guard choice != watchCaptionTheme else { return }
+        watchCaptionTheme = choice
+        UserDefaults.standard.set(choice.rawValue, forKey: "watchCaptionTheme")
+        publishUpdatedWatchSettings()
+    }
+
+    private func publishUpdatedWatchSettings() {
+        watchPlaybackRevision = max(Date().timeIntervalSince1970, watchPlaybackRevision + 0.001)
         UserDefaults.standard.set(watchPlaybackRevision, forKey: "watchPlaybackRevision")
         publishWatchSpeechPreferenceAndNotify()
     }
 
     private var watchSpeechPreference: [String: Any] {
-        ["speechEnabled": watchPlaybackEnabled, "speechRevision": watchPlaybackRevision]
+        ["speechEnabled": watchPlaybackEnabled, "speechRevision": watchPlaybackRevision,
+         "captionTheme": watchCaptionTheme.rawValue]
     }
 
     private func publishWatchSpeechSetting() {
@@ -910,6 +956,25 @@ struct InterpreterApp: App {
                     }
                     .navigationTitle("实时字幕")
                     .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Menu {
+                                ForEach(WatchCaptionTheme.allCases) { choice in
+                                    Button {
+                                        model.selectWatchCaptionTheme(choice)
+                                    } label: {
+                                        if choice == model.watchCaptionTheme {
+                                            Label(choice.label, systemImage: "checkmark")
+                                        } else {
+                                            Text(choice.label)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "paintpalette")
+                            }
+                            .accessibilityLabel("手表字幕配色")
+                            .accessibilityValue(model.watchCaptionTheme.label)
+                        }
                         ToolbarItem(placement: .topBarTrailing) {
                             Button {
                                 model.toggleWatchPlayback()
@@ -965,17 +1030,17 @@ struct InterpreterApp: App {
         VStack(alignment: .leading, spacing: 3) {
             Text(caption.original)
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(latest ? model.watchCaptionTheme.sourceText : Color.secondary)
                 .lineLimit(latest ? 3 : 2)
             Text(caption.translated)
                 .font(latest ? .title3.weight(.semibold) : .footnote.weight(.medium))
-                .foregroundStyle(latest ? Color.primary : Color.secondary)
+                .foregroundStyle(latest ? model.watchCaptionTheme.mainText : Color.secondary)
                 .lineLimit(latest ? 5 : 3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 5)
         .padding(.horizontal, 7)
-        .background(latest ? Color.blue.opacity(0.16) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+        .background(latest ? model.watchCaptionTheme.card : Color.clear, in: RoundedRectangle(cornerRadius: 9))
         .privacySensitive()
     }
 
