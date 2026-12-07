@@ -1,5 +1,6 @@
-#if os(iOS) || os(macOS) || os(Linux)
 import Foundation
+
+#if os(iOS) || os(macOS) || os(Linux)
 
 struct PhraseJob {
     let id: Int
@@ -35,7 +36,7 @@ struct PhraseAssembler {
             if voice { voicedCount += block.count; quietCount = 0 }
             else { quietCount += block.count }
 
-            if quietCount >= 9_600 || rolling.count >= 96_000 {
+            if quietCount >= 16_800 || rolling.count >= 192_000 {
                 if let job = finish() { output.append(job) }
             } else if voicedCount >= 16_000, rolling.count - lastDraft >= 19_200 {
                 lastDraft = rolling.count
@@ -57,3 +58,26 @@ struct PhraseAssembler {
     }
 }
 #endif
+
+
+// Requires fresh, consecutive microphone reports; missing packets cannot count as a pause.
+struct SpeechPauseWindow {
+    static let pause: TimeInterval = 1.15
+    static let maxGap: TimeInterval = 0.65
+    private var lastSample: TimeInterval?
+    private var quietSince: TimeInterval?
+
+    mutating func observe(voiced: Bool, now: TimeInterval) {
+        if voiced { quietSince = nil }
+        else if lastSample.map({ now - $0 > Self.maxGap }) != false || quietSince == nil {
+            quietSince = now
+        }
+        lastSample = now
+    }
+
+    func isQuiet(now: TimeInterval) -> Bool {
+        guard let quietSince, let lastSample else { return false }
+        let age = now - lastSample
+        return age >= 0 && age <= Self.maxGap && lastSample - quietSince >= Self.pause
+    }
+}

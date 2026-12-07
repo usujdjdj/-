@@ -18,7 +18,7 @@ final class PacketSender: @unchecked Sendable {
         self.target = target
     }
 
-    func accept(_ buffer: AVAudioPCMBuffer, muted: Bool) {
+    func accept(_ buffer: AVAudioPCMBuffer, gate: WatchPlaybackGate) {
         guard session.isReachable else { packet.removeAll(keepingCapacity: true); return }
         let count = AVAudioFrameCount(ceil(Double(buffer.frameLength) * target.sampleRate / buffer.format.sampleRate)) + 128
         guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: count) else { return }
@@ -31,9 +31,21 @@ final class PacketSender: @unchecked Sendable {
             return buffer
         }
         guard error == nil, result != .error, let floats = out.floatChannelData?[0] else { return }
-        // Send silence during playback so the phone's audio session stays alive without hearing the Watch itself.
-        let pcm = (0..<Int(out.frameLength)).map { i in
-            let value = !muted && floats[i].isFinite ? max(-1, min(1, floats[i])) : 0
+        let length = Int(out.frameLength)
+        guard length > 0 else { return }
+        // Use 50-ms peaks so a trailing syllable is not averaged out across the tap.
+        let voiced = stride(from: 0, to: length, by: 800).contains { start in
+            let end = min(start + 800, length)
+            var power: Float = 0
+            for i in start..<end {
+                if floats[i].isFinite { power += floats[i] * floats[i] }
+            }
+            return power / Float(end - start) > 0.000065
+        }
+        let forwardMic = gate.observeAndShouldForward(voiced: voiced)
+        // Send silence while the Watch is speaking so it never retranscribes its own translation.
+        let pcm = (0..<length).map { i in
+            let value = forwardMic && floats[i].isFinite ? max(-1, min(1, floats[i])) : 0
             return Int16(value * 32767).littleEndian
         }
         packet.append(pcm.withUnsafeBytes { Data($0) })
@@ -52,17 +64,32 @@ final class WatchPlaybackGate: @unchecked Sendable {
     private var muted = false
     private var releaseAfter: TimeInterval = 0
 
-    var isMuted: Bool {
+    private var pauseWindow = SpeechPauseWindow()
+
+    func observeAndShouldForward(voiced: Bool) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return muted || ProcessInfo.processInfo.systemUptime < releaseAfter
+        let now = ProcessInfo.processInfo.systemUptime
+        guard !muted, now >= releaseAfter else { return false }
+        pauseWindow.observe(voiced: voiced, now: now)
+        return true
     }
 
-    func setMuted(_ value: Bool) {
+    func tryBeginPlayback() -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        muted = value
-        releaseAfter = value ? 0 : ProcessInfo.processInfo.systemUptime + 0.25
+        let now = ProcessInfo.processInfo.systemUptime
+        guard !muted, now >= releaseAfter, pauseWindow.isQuiet(now: now) else { return false }
+        muted = true
+        return true
+    }
+
+    func finishPlayback() {
+        lock.lock()
+        defer { lock.unlock() }
+        muted = false
+        pauseWindow = SpeechPauseWindow()
+        releaseAfter = ProcessInfo.processInfo.systemUptime + 0.25
     }
 
     func reset() {
@@ -70,6 +97,7 @@ final class WatchPlaybackGate: @unchecked Sendable {
         defer { lock.unlock() }
         muted = false
         releaseAfter = 0
+        pauseWindow = SpeechPauseWindow()
     }
 }
 #endif

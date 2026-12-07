@@ -12,6 +12,8 @@ var jobs = [PhraseJob]()
 for _ in 0..<18 { jobs += a.ingest(speech) }
 expect(jobs.contains(where: { !$0.final && $0.id == 0 }), "Show a draft before the speaker stops")
 for _ in 0..<6 { jobs += a.ingest(quiet) }
+expect(!jobs.contains(where: { $0.final }), "A short mid-sentence pause must not finalize")
+for _ in 0..<5 { jobs += a.ingest(quiet) }
 expect(jobs.filter { $0.final }.count == 1, "One final update per phrase")
 expect(jobs.last?.id == 0, "Final must replace its draft")
 for _ in 0..<6 { _ = a.ingest(speech) }
@@ -20,7 +22,21 @@ expect(next?.id == 1 && next?.final == true, "Stop flushes the next phrase indep
 expect(a.finish() == nil, "Stop cannot duplicate a caption")
 var b = PhraseAssembler()
 var long = [PhraseJob]()
-for _ in 0..<75 { long += b.ingest(speech) }
+for _ in 0..<150 { long += b.ingest(speech) }
 expect(long.contains(where: { $0.final }), "Long speech must be split automatically")
-expect(long.allSatisfy { $0.samples.count <= 96_000 }, "Bound the decoded audio window")
+expect(long.allSatisfy { $0.samples.count <= 192_000 }, "Bound the decoded audio window")
 print("Phrase assembler checks passed")
+
+var pause = SpeechPauseWindow()
+expect(!pause.isQuiet(now: 10), "No mic samples must not trigger playback")
+for tick in 0...7 { pause.observe(voiced: false, now: Double(tick) / 10) }
+expect(!pause.isQuiet(now: 0.7), "A short pause cannot trigger playback")
+pause.observe(voiced: true, now: 0.8)
+for tick in 9...19 { pause.observe(voiced: false, now: Double(tick) / 10) }
+expect(!pause.isQuiet(now: 1.9), "A syllable must reset the pause timer")
+for tick in 20...22 { pause.observe(voiced: false, now: Double(tick) / 10) }
+expect(pause.isQuiet(now: 2.2), "A full observed pause releases queued playback")
+expect(!pause.isQuiet(now: 3), "Stale microphone activity must not trigger playback")
+pause.observe(voiced: false, now: 3.0)
+expect(!pause.isQuiet(now: 3), "An audio gap must reset the pause timer")
+print("Playback pause checks passed")

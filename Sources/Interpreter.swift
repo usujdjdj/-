@@ -61,6 +61,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private let playbackGate = WatchPlaybackGate()
     private var spokenSegments = Set<Int>()
     private var queuedSpeech = Set<ObjectIdentifier>()
+    private var waitingSpeech: [(id: Int, utterance: AVSpeechUtterance)] = []
+    private var playbackTask: Task<Void, Never>?
     @Published var starting = false
     @Published private(set) var lastFinalCaption: Caption?
 
@@ -92,7 +94,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             let sender = PacketSender(session: link, id: id, converter: converter, target: target)
             let gate = playbackGate
             input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
-                sender.accept(buffer, muted: gate.isMuted)
+                sender.accept(buffer, gate: gate)
             }
             self.engine = engine
             try engine.start()
@@ -130,6 +132,9 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     func stop(send: Bool = true) {
+        playbackTask?.cancel()
+        playbackTask = nil
+        waitingSpeech.removeAll()
         queuedSpeech.removeAll()
         speech.stopSpeaking(at: .immediate)
         playbackGate.reset()
@@ -178,16 +183,37 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
         let utterance = AVSpeechUtterance(string: caption.translated)
         utterance.voice = voice
-        queuedSpeech.insert(ObjectIdentifier(utterance))
-        playbackGate.setMuted(true)
-        status = "正在播报"
-        speech.speak(utterance)
+        waitingSpeech.append((caption.id, utterance))
+        scheduleSpeech()
+    }
+
+    private func scheduleSpeech() {
+        guard running, playbackTask == nil, queuedSpeech.isEmpty, !waitingSpeech.isEmpty else { return }
+        playbackTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.running else { return }
+                if self.playbackGate.tryBeginPlayback() {
+                    self.playbackTask = nil
+                    let batch = self.waitingSpeech.sorted { $0.id < $1.id }
+                    self.waitingSpeech.removeAll()
+                    self.queuedSpeech = Set(batch.map { ObjectIdentifier($0.utterance) })
+                    self.status = "正在播报"
+                    for entry in batch { self.speech.speak(entry.utterance) }
+                    return
+                }
+                do { try await Task.sleep(for: .milliseconds(100)) }
+                catch { return }
+            }
+        }
     }
 
     private func speechEnded(_ id: ObjectIdentifier) {
         guard queuedSpeech.remove(id) != nil, queuedSpeech.isEmpty else { return }
-        playbackGate.setMuted(false)
-        if running { status = "同传中" }
+        playbackGate.finishPlayback()
+        if running {
+            status = "同传中"
+            scheduleSpeech()
+        }
     }
     #else
     @Published var preparing = false
