@@ -1,4 +1,4 @@
-# 中越同传 0.2.2 · 手表优先的离线试用版
+# 中越同传 0.2.3 · 手表优先的离线试用版
 
 1. 将 iPhone 和手表应用都签名并安装，使用同一个开发团队。最低版本 iOS 17 / watchOS 10。
 2. 在 iPhone App 点「准备离线模型」。首次请接 Wi-Fi，下载 WhisperKit 多语模型和 ML Kit 中越语言包。全部就绪以后不需要 Azure 或云 API。
@@ -7,6 +7,6 @@
 
 本机从源代码构建：Mac 上安装 Xcode、XcodeGen 和 CocoaPods，运行 `xcodegen generate && pod install`，打开 `WatchInterpreter.xcworkspace`。运行 `Interpreter`到 iPhone，再运行 `InterpreterWatch` 到配对的真机手表。GitHub Actions 的 Package prototype 上传未签名 IPA。
 
-此原型要验证：中文问价、越南语回价，再用中文接话，始终不触碰切换键；观察手表能否持续收音、两端字幕能否及时更新。字幕在本次 App 进程内保存，录音仅在配对设备间发送，不保存音频文件。
+此原型要验证：中文问价、越南语回价，再用中文接话，始终不触碰切换键；观察手表能否持续收音、两端字幕能否及时更新。定稿字幕按会话自动保存在 iPhone 本机，可从「历史记录」查看或删除，不进入备份；录音仅在配对设备间发送，不保存音频文件。
 
 文字翻译：Translated by Google.

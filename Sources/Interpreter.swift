@@ -8,7 +8,7 @@ import MLKitTranslate
 import MLKitCommon
 #endif
 
-struct Caption: Identifiable {
+struct Caption: Identifiable, Codable {
     let id: Int
     let source: String
     let original: String
@@ -185,6 +185,40 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private var audioAt = Date.distantPast
     private var watchdog: Task<Void, Never>?
     private var previousIdleTimerSetting: Bool?
+    @Published private(set) var history = ConversationStore.load()
+    @Published private(set) var historyError = false
+    private var sessionStartedAt = Date()
+    private var deletedSessionIDs = Set<String>()
+
+    func deleteHistory(_ offsets: IndexSet) {
+        let ids = offsets.map { history[$0].id }
+        var remaining = history
+        remaining.remove(atOffsets: offsets)
+        do {
+            try ConversationStore.save(remaining)
+            history = remaining
+            deletedSessionIDs.formUnion(ids)
+            historyError = false
+        } catch { historyError = true }
+    }
+
+    private func remember(_ caption: Caption, session id: String) {
+        guard caption.final, !deletedSessionIDs.contains(id) else { return }
+        if let index = history.firstIndex(where: { $0.id == id }) {
+            if let line = history[index].lines.firstIndex(where: { $0.id == caption.id }) {
+                history[index].lines[line] = caption
+            } else {
+                history[index].lines.append(caption)
+                history[index].lines.sort { $0.id < $1.id }
+            }
+        } else {
+            history.insert(SavedConversation(id: id, startedAt: sessionStartedAt, lines: [caption]), at: 0)
+        }
+        do {
+            try ConversationStore.save(history)
+            historyError = false
+        } catch { historyError = true }
+    }
 
     func setForeground(_ value: Bool) {
         foreground = value
@@ -275,6 +309,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private func beginSession(_ id: String) {
         watchdog?.cancel()
         runID = id
+        sessionStartedAt = Date()
+        deletedSessionIDs.removeAll()
         assembler = PhraseAssembler()
         pending.removeAll()
         captions.removeAll()
@@ -353,6 +389,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                 }
                 guard current == runID else { continue }
                 let caption = Caption(id: job.id, source: source, original: text, translated: translated, final: job.final)
+                remember(caption, session: current)
                 if let i = captions.firstIndex(where: { $0.id == job.id }) { captions[i] = caption }
                 else { captions.append(caption) }
                 if captions.count > 80 { captions.removeFirst(captions.count - 80) }
@@ -448,6 +485,11 @@ struct InterpreterApp: App {
                         if let id { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .bottom) } }
                     }
                     .navigationTitle("实时字幕")
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            NavigationLink("历史记录") { ConversationHistory(model: model) }
+                        }
+                    }
                 }
             }
             .onChange(of: phase, initial: true) { _, value in model.setForeground(value == .active) }
@@ -466,6 +508,92 @@ extension Interpreter: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
         Task { @MainActor in self.speechEnded(id) }
+    }
+}
+#endif
+
+#if os(iOS)
+struct SavedConversation: Identifiable, Codable {
+    let id: String
+    let startedAt: Date
+    var lines: [Caption]
+}
+
+enum ConversationStore {
+    private static func location() throws -> URL {
+        var directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                     appropriateFor: nil, create: true)
+            .appendingPathComponent("PrivateConversations", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var settings = URLResourceValues()
+        settings.isExcludedFromBackup = true
+        try directory.setResourceValues(settings)
+        return directory.appendingPathComponent("history.json", isDirectory: false)
+    }
+
+    static func load() -> [SavedConversation] {
+        guard let url = try? location(), let data = try? Data(contentsOf: url) else { return [] }
+        return (try? JSONDecoder().decode([SavedConversation].self, from: data)) ?? []
+    }
+
+    static func save(_ history: [SavedConversation]) throws {
+        let data = try JSONEncoder().encode(history)
+        try data.write(to: location(), options: [.atomic, .completeFileProtection])
+    }
+}
+
+struct ConversationHistory: View {
+    @ObservedObject var model: Interpreter
+
+    var body: some View {
+        List {
+            Section {
+                if model.history.isEmpty {
+                    Text("还没有同传记录").foregroundStyle(.secondary)
+                }
+                ForEach(model.history) { conversation in
+                    NavigationLink {
+                        ConversationDetail(model: model, id: conversation.id)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(conversation.startedAt.formatted(date: .abbreviated, time: .shortened))
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            Text(conversation.lines.first?.original ?? "中越同传").lineLimit(1)
+                        }
+                    }
+                }
+                .onDelete(perform: model.deleteHistory)
+            } footer: {
+                Text("每场自动保存定稿的双语字幕。仅存在这台 iPhone，可左滑删除。不保存录音。")
+            }
+            if model.historyError {
+                Text("历史记录未能写入，请检查可用空间。").foregroundStyle(.orange)
+            }
+        }
+        .navigationTitle("历史记录")
+    }
+}
+
+struct ConversationDetail: View {
+    @ObservedObject var model: Interpreter
+    let id: String
+
+    var body: some View {
+        List {
+            if let conversation = model.history.first(where: { $0.id == id }) {
+                ForEach(conversation.lines) { line in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(line.source == "zh" ? "中文 → 越南语" : "越南语 → 中文")
+                            .font(.caption2).foregroundStyle(.secondary)
+                        Text(line.original).foregroundStyle(.secondary)
+                        Text(line.translated).fontWeight(.semibold)
+                    }
+                    .padding(.vertical, 3)
+                    .textSelection(.enabled)
+                }
+            }
+        }
+        .navigationTitle("同传记录")
     }
 }
 #endif
