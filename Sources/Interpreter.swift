@@ -55,7 +55,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         reachable = value
         #if os(watchOS)
         if !value, running { stop(send: false); status = "连接中断，请打开手机 App 后重试" }
-        else if value, !running { status = "自动识别中文和越南语" }
+        else if value, !running { status = "检测手机已连接" }
         else if !value { status = "请打开 iPhone 上的中越同传" }
         #else
         if !value && running { endSession(); status = "手表连接已断开" }
