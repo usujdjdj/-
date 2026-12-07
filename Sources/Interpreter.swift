@@ -106,6 +106,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     @Published private(set) var watchVoiceChoices = UserDefaults.standard.dictionary(forKey: "watchVoiceChoices") as? [String: String] ?? [:]
     @Published private(set) var watchVoiceRate = WatchSpeechRate(rawValue: UserDefaults.standard.string(forKey: "watchVoiceRate") ?? "") ?? .natural
     @Published private(set) var installedSpeechVoices: [AVSpeechSynthesisVoice] = []
+    @Published private(set) var speechPreviewStatus: String?
+    private var previewUtteranceID: ObjectIdentifier?
     private var didReadInstalledSpeechVoices = false
     private var watchSpeechRevision = -Double.infinity
     private var phoneProbeID: String?
@@ -158,6 +160,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         guard !starting else { return }
         guard link.isReachable else { status = "手机已断开"; return }
         clearPhoneProbe()
+        stopWatchVoicePreview()
         starting = true
         defer { starting = false }
         guard await AVAudioApplication.requestRecordPermission() else {
@@ -319,12 +322,48 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             status = caption.source == "zh" ? "越南语语音不可用" : "中文语音不可用"
             return
         }
-        let utterance = AVSpeechUtterance(string: caption.translated)
+        let utterance = makeWatchUtterance(caption.translated, voice: voice)
+        waitingSpeech.append((caption.id, utterance))
+        scheduleSpeech()
+    }
+
+    private func makeWatchUtterance(_ text: String, voice: AVSpeechSynthesisVoice) -> AVSpeechUtterance {
+        let utterance = AVSpeechUtterance(string: text)
         utterance.voice = voice
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * watchVoiceRate.multiplier
         utterance.postUtteranceDelay = 0.12
-        waitingSpeech.append((caption.id, utterance))
-        scheduleSpeech()
+        return utterance
+    }
+
+    func previewWatchVoice(_ language: WatchSpeechLanguage) {
+        guard !running && !starting else { return }
+        stopWatchVoicePreview()
+        guard let voice = voiceForWatch(language) else {
+            speechPreviewStatus = "手表没有可用的\(language.title)语音"
+            return
+        }
+        do {
+            let audio = AVAudioSession.sharedInstance()
+            try audio.setCategory(.playback, mode: .default)
+            try audio.setActive(true)
+            speech.delegate = self
+            let sample = language == .mandarin ? "你好，欢迎使用中越同传。" : "Xin chào. Rất vui được gặp bạn."
+            let utterance = makeWatchUtterance(sample, voice: voice)
+            previewUtteranceID = ObjectIdentifier(utterance)
+            speechPreviewStatus = "试听：\(voice.name)"
+            speech.speak(utterance)
+        } catch {
+            try? AVAudioSession.sharedInstance().setActive(false)
+            speechPreviewStatus = "无法试听，请检查手表音量和音频连接"
+        }
+    }
+
+    func stopWatchVoicePreview() {
+        guard previewUtteranceID != nil else { return }
+        previewUtteranceID = nil
+        speech.stopSpeaking(at: .immediate)
+        if !running { try? AVAudioSession.sharedInstance().setActive(false) }
+        speechPreviewStatus = nil
     }
 
     func refreshInstalledSpeechVoices() {
@@ -391,6 +430,12 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     private func speechEnded(_ id: ObjectIdentifier) {
+        if previewUtteranceID == id {
+            previewUtteranceID = nil
+            if !running && !starting { try? AVAudioSession.sharedInstance().setActive(false) }
+            speechPreviewStatus = "试听结束"
+            return
+        }
         guard queuedSpeech.remove(id) != nil, queuedSpeech.isEmpty else { return }
         playbackGate.finishPlayback()
         if running {
@@ -818,6 +863,7 @@ struct InterpreterApp: App {
     @Environment(\.redactionReasons) private var redactionReasons
     @State private var watchCaptionPosition: Int?
     @State private var watchControlsHidden = false
+    @AppStorage("watchControlsRevealHintSeen") private var watchControlsRevealHintSeen = false
     @State private var watchVoiceSettingsPresented = false
     #else
     @State private var followLiveCaptions = true
@@ -843,94 +889,62 @@ struct InterpreterApp: App {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 .padding(.horizontal, 10)
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        if !model.running {
-                            watchStatus
-                        }
-                        if model.captions.isEmpty {
-                            if model.running && watchControlsHidden {
-                                Text("正在听…").font(.headline)
-                                Text("轻点显示控制").font(.caption2).foregroundStyle(.secondary)
-                            } else if !model.running {
-                                Text("中越同传").font(.headline)
+                VStack(spacing: 0) {
+                    if model.running && !watchControlsHidden { watchSessionHeader }
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            if !model.running { watchStatus }
+                            if model.captions.isEmpty {
+                                Text(model.running ? "正在听…" : "中越同传").font(.headline)
                             }
-                        }
-                        if !model.running {
-                            Button {
-                                model.refreshInstalledSpeechVoices()
-                                watchVoiceSettingsPresented = true
-                            } label: {
-                                Label("播报声音", systemImage: "waveform")
-                                    .font(.caption)
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(.secondary)
-                            .disabled(model.starting)
-                        }
-                        ForEach(model.captions) { caption in
-                            watchCaption(caption, latest: caption.id == model.captions.last?.id)
-                                .id(caption.id)
-                        }
-                    }
-                    .scrollTargetLayout()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 6)
-                }
-                .scrollPosition(id: $watchCaptionPosition, anchor: .bottom)
-                .contentShape(Rectangle())
-                .simultaneousGesture(TapGesture().onEnded {
-                    if watchControlsHidden { watchControlsHidden = false }
-                })
-                .accessibilityAction(named: Text("显示同传控件")) { watchControlsHidden = false }
-                .onChange(of: model.running) { _, _ in watchControlsHidden = false }
-                .onChange(of: model.captions.last?.id, initial: true) { previous, newest in
-                    if newest == nil || watchCaptionPosition == nil || watchCaptionPosition == previous ||
-                        !model.captions.contains(where: { $0.id == watchCaptionPosition }) {
-                        watchCaptionPosition = newest
-                    }
-                }
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    if model.running && !watchControlsHidden {
-                        HStack(alignment: .top, spacing: 4) {
-                            if let selected = watchCaptionPosition, let latest = model.captions.last, selected != latest.id {
+                            if !model.running {
                                 Button {
-                                    watchCaptionPosition = latest.id
+                                    model.refreshInstalledSpeechVoices()
+                                    watchVoiceSettingsPresented = true
                                 } label: {
-                                    Label("最新", systemImage: "arrow.down")
-                                        .font(.caption2)
-                                        .padding(.top, 6)
-                                        .frame(minWidth: 44, minHeight: 44, alignment: .topLeading)
+                                    Label("播报声音", systemImage: "waveform")
+                                        .font(.caption)
                                 }
                                 .buttonStyle(.plain)
-                                .foregroundStyle(Color.blue)
-                                .accessibilityLabel("回到最新字幕")
-                                Spacer(minLength: 0)
-                            } else {
-                                Button {
-                                    watchControlsHidden = true
-                                } label: {
-                                    watchStatus
-                                        .lineLimit(2)
-                                        .padding(.top, 6)
-                                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityHint("隐藏控制，不会停止同传；再轻点字幕恢复")
+                                .foregroundStyle(.secondary)
+                                .disabled(model.starting)
                             }
-                            watchControl(running: true)
+                            ForEach(model.captions) { caption in
+                                watchCaption(caption, latest: caption.id == model.captions.last?.id)
+                                    .id(caption.id)
+                            }
                         }
+                        .scrollTargetLayout()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 6)
                     }
-                }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    .scrollPosition(id: $watchCaptionPosition, anchor: .bottom)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded {
+                        guard watchControlsHidden else { return }
+                        revealWatchControls()
+                    })
+                    .accessibilityAction(named: Text("显示同传控件")) { revealWatchControls() }
+                    .onChange(of: model.captions.last?.id, initial: true) { previous, newest in
+                        if newest == nil || watchCaptionPosition == nil || watchCaptionPosition == previous ||
+                            !model.captions.contains(where: { $0.id == watchCaptionPosition }) {
+                            watchCaptionPosition = newest
+                        }
+                    }
+
                     if !model.running {
-                        watchControl(running: false)
-                            .frame(maxWidth: .infinity)
+                        watchControl(running: false).frame(maxWidth: .infinity)
+                    } else if watchControlsHidden && !watchControlsRevealHintSeen {
+                        Button("轻点字幕显示控制") { revealWatchControls() }
+                            .font(.caption2)
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
+            }
+            .onChange(of: model.running, initial: true) { _, running in
+                watchControlsHidden = running
             }
             .onChange(of: phase, initial: true) { _, value in
                 if value == .active { model.refreshPhoneConnection() }
@@ -1091,6 +1105,41 @@ struct InterpreterApp: App {
             .foregroundStyle(model.running ? Color.blue : Color.secondary)
     }
 
+    private func revealWatchControls() {
+        watchControlsHidden = false
+        watchControlsRevealHintSeen = true
+    }
+
+    private var watchSessionHeader: some View {
+        HStack(alignment: .top, spacing: 4) {
+            if let selected = watchCaptionPosition, let latest = model.captions.last, selected != latest.id {
+                Button {
+                    watchCaptionPosition = latest.id
+                } label: {
+                    Label("最新", systemImage: "arrow.down")
+                        .font(.caption2).padding(.top, 6)
+                        .frame(minWidth: 44, minHeight: 44, alignment: .topLeading)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.blue)
+                .accessibilityLabel("回到最新字幕")
+                Spacer(minLength: 0)
+            } else {
+                Button {
+                    watchControlsHidden = true
+                } label: {
+                    watchStatus.lineLimit(2).padding(.top, 6)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("隐藏控制，不会停止同传；再轻点字幕恢复")
+            }
+            watchControl(running: true)
+        }
+        .padding(.horizontal, 6)
+    }
+
     private func watchCaption(_ caption: Caption, latest: Bool) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(caption.original)
@@ -1139,25 +1188,39 @@ struct WatchVoiceSettings: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(WatchSpeechLanguage.allCases) { language in
-                    Section(language.title) {
-                        let voices = model.watchVoiceOptions(language)
-                        if voices.isEmpty {
-                            Text("未发现可选音色，使用系统默认。").font(.caption2)
-                        } else {
-                            Picker("音色", selection: voiceSelection(language)) {
-                                Text("自动选择").tag("")
-                                ForEach(voices, id: \.identifier) { voice in
-                                    Text(voice.name + (voice.quality.rawValue > 1 ? " · 高音质" : ""))
-                                        .tag(voice.identifier)
-                                }
-                            }
+                if let status = model.speechPreviewStatus {
+                    Text(status).font(.caption2).foregroundStyle(.secondary)
+                }
+
+                Section("语速") {
+                    ForEach(WatchSpeechRate.allCases) { rate in
+                        choiceRow(rate.label, selected: model.watchVoiceRate == rate) {
+                            model.chooseWatchSpeechRate(rate)
                         }
                     }
                 }
-                Section("语速") {
-                    Picker("语速", selection: Binding(get: { model.watchVoiceRate }, set: { model.chooseWatchSpeechRate($0) })) {
-                        ForEach(WatchSpeechRate.allCases) { rate in Text(rate.label).tag(rate) }
+
+                ForEach(WatchSpeechLanguage.allCases) { language in
+                    Section(language.title) {
+                        let voices = model.watchVoiceOptions(language)
+                        let saved = model.watchVoiceChoices[language.rawValue] ?? ""
+                        let selected = voices.contains { $0.identifier == saved } ? saved : ""
+                        Button {
+                            model.previewWatchVoice(language)
+                        } label: {
+                            Label("试听" + language.title, systemImage: "play.fill")
+                        }
+                        choiceRow("自动选择", selected: selected.isEmpty) {
+                            model.chooseWatchVoice("", language: language)
+                        }
+                        if voices.isEmpty {
+                            Text("没有额外音色可选。").font(.caption2)
+                        }
+                        ForEach(voices, id: \.identifier) { voice in
+                            choiceRow(voice.name + (voice.quality.rawValue > 1 ? " · 高音质" : ""), selected: selected == voice.identifier) {
+                                model.chooseWatchVoice(voice.identifier, language: language)
+                            }
+                        }
                     }
                 }
             }
@@ -1167,14 +1230,19 @@ struct WatchVoiceSettings: View {
                     Button("完成") { dismiss() }
                 }
             }
+            .onDisappear { model.stopWatchVoicePreview() }
         }
     }
 
-    private func voiceSelection(_ language: WatchSpeechLanguage) -> Binding<String> {
-        Binding(get: {
-            let selected = model.watchVoiceChoices[language.rawValue] ?? ""
-            return model.watchVoiceOptions(language).contains { $0.identifier == selected } ? selected : ""
-        }, set: { model.chooseWatchVoice($0, language: language) })
+    private func choiceRow(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                Spacer(minLength: 4)
+                if selected { Image(systemName: "checkmark").foregroundStyle(Color.blue) }
+            }
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
