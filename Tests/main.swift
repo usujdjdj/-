@@ -52,3 +52,19 @@ expect(WatchSpeechLanguage.vietnamese.matches("vi_VN"), "Recognize Vietnamese vo
 expect(!WatchSpeechLanguage.vietnamese.matches("en-US"), "Never offer an English voice for Vietnamese")
 expect(WatchSpeechRate.relaxed.multiplier < WatchSpeechRate.natural.multiplier, "Slower preset must reduce rate")
 print("Watch voice selection checks passed")
+
+let whispered = Array(repeating: Float(0.005), count: 1600)
+var soft = PhraseAssembler()
+for _ in 0..<8 { expect(soft.ingest(quiet).isEmpty, "Quiet background must not make drafts") }
+var softJobs = [PhraseJob]()
+for _ in 0..<10 { softJobs += soft.ingest(whispered) }
+expect(softJobs.contains { !$0.final }, "Quiet speech should produce an early draft")
+for _ in 0..<8 { softJobs += soft.ingest(quiet) }
+expect(softJobs.contains { $0.final }, "Quiet speech must not be dropped")
+var warm = StartupAudioBuffer()
+for index in 0..<40 { warm.keepWhileStarting(Data([UInt8(index)])) }
+expect(warm.count == StartupAudioBuffer.limit, "Startup audio must remain bounded in RAM")
+expect(warm.drain(with: Data([100])) == (0..<4).map { Data([UInt8($0)]) }, "First words must be sent in order")
+warm.discard()
+expect(warm.count == 0, "Discard removes startup audio")
+print("Quiet speech and startup buffering checks passed")

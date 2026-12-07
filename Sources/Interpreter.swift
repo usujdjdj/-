@@ -84,7 +84,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         if !value {
             clearPhoneProbe()
             if running { stop(send: false) }
-            status = "手机已断开"
+            if !starting { status = "手机已断开" }
         } else if !running {
             refreshPhoneConnection()
         }
@@ -110,6 +110,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private var previewUtteranceID: ObjectIdentifier?
     private var didReadInstalledSpeechVoices = false
     private var watchSpeechRevision = -Double.infinity
+    private var startAttemptID: String?
     private var phoneProbeID: String?
     private var phoneProbeTimeout: Task<Void, Never>?
     @Published var starting = false
@@ -157,18 +158,33 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             refreshPhoneConnection()
             return
         }
-        guard !starting else { return }
+        if let id = startAttemptID {
+            startAttemptID = nil
+            starting = false
+            stop(send: false)
+            cancelPhoneStart(id)
+            status = "已取消"
+            return
+        }
         guard link.isReachable else { status = "手机已断开"; return }
         clearPhoneProbe()
         stopWatchVoicePreview()
+        let id = UUID().uuidString
+        startAttemptID = id
         starting = true
-        defer { starting = false }
-        guard await AVAudioApplication.requestRecordPermission() else {
+        status = "正在打开麦克风…"
+        defer {
+            if startAttemptID == id {
+                startAttemptID = nil
+                starting = false
+            }
+        }
+        let hasPermission = await AVAudioApplication.requestRecordPermission()
+        guard startAttemptID == id else { return }
+        guard hasPermission else {
             status = "请在设置中允许麦克风"; return
         }
-        let id = UUID().uuidString
         do {
-            try await beginOnPhone(id)
             let audio = AVAudioSession.sharedInstance()
             try audio.setCategory(.playAndRecord, mode: .default)
             speech.delegate = self
@@ -189,22 +205,33 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             }
             self.engine = engine
             try engine.start()
+            status = "已收音，正在连接手机…"
+            try await beginOnPhone(id)
+            guard startAttemptID == id else { throw CancellationError() }
             runID = id
             spokenSegments.removeAll()
             captions.removeAll()
             lastFinalCaption = nil
             running = true
+            sender.enableForwarding()
             status = "同传中"
         } catch {
+            cancelPhoneStart(id)
+            guard startAttemptID == id else { return }
             if engine != nil { stop(send: false) }
             try? AVAudioSession.sharedInstance().setActive(false)
-            if link.isReachable { link.sendMessage(["kind":"stop", "session":id], replyHandler: nil, errorHandler: nil) }
             status = error.localizedDescription
         }
     }
 
+    private func cancelPhoneStart(_ id: String) {
+        guard link.isReachable else { return }
+        link.sendMessage(["kind": "stop", "session": id], replyHandler: nil, errorHandler: nil)
+    }
+
     private func beginOnPhone(_ id: String) async throws {
         for _ in 0..<16 {
+            guard startAttemptID == id else { throw CancellationError() }
             let result = try await withCheckedThrowingContinuation { (c: CheckedContinuation<(Bool, Bool, String, Bool?, Double?, String?), Error>) in
                 link.sendMessage(["kind":"start", "session":id], replyHandler: { reply in
                     c.resume(returning: (reply["ready"] as? Bool == true,
@@ -216,6 +243,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                     c.resume(throwing: LocalError.message("没能唤醒 iPhone，请确认手机在附近"))
                 })
             }
+            guard startAttemptID == id else { throw CancellationError() }
             if result.0 {
                 if let enabled = result.3, let revision = result.4 {
                     applyWatchSettings(enabled, theme: result.5, revision: revision)
@@ -223,7 +251,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                 return
             }
             guard result.1 else { throw LocalError.message(result.2) }
-            status = "iPhone 正在加载离线模型…"
+            status = "已收音，手机加载模型…"
             try await Task.sleep(for: .seconds(1))
         }
         throw LocalError.message("手机加载模型超时，请打开手机 App 后重试")
@@ -1162,7 +1190,8 @@ struct InterpreterApp: App {
         Button {
             Task { await model.toggle() }
         } label: {
-            Label(running ? "停止" : "开始同传", systemImage: running ? "stop.fill" : "mic.fill")
+            Label(running ? "停止" : model.starting ? "取消" : "开始同传",
+                  systemImage: running || model.starting ? "stop.fill" : "mic.fill")
                 .font(.caption.weight(.semibold))
                 .lineLimit(1)
                 .padding(.horizontal, 11)
@@ -1174,8 +1203,6 @@ struct InterpreterApp: App {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(model.starting)
-        .opacity(model.starting ? 0.5 : 1)
     }
     #endif
 }

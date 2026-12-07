@@ -5,6 +5,7 @@ on:
     paths:
       - 'Sources/**'
       - 'Artwork/**'
+      - 'WatchShortcut/**'
       - 'Tests/**'
       - 'Podfile'
       - 'project.yml'
@@ -18,7 +19,7 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Test audio segmentation, playback timing and caption script
+      - name: Test caption segmentation, local voices and startup buffering
         run: |
           swiftc Sources/PhraseAssembler.swift Sources/CaptionScript.swift Sources/SpeechVoiceSelection.swift Tests/main.swift -o /tmp/phrase-checks
           /tmp/phrase-checks
@@ -43,6 +44,11 @@ jobs:
           iphone_plist=staging/Payload/Interpreter.app/Info.plist
           for key in CFBundleShortVersionString CFBundleVersion; do
             test "$(/usr/libexec/PlistBuddy -c "Print :$key" "$watch_plist")" = "$(/usr/libexec/PlistBuddy -c "Print :$key" "$iphone_plist")"
+          done
+          shortcut_plist=staging/Payload/Interpreter.app/Watch/InterpreterWatch.app/PlugIns/InterpreterWatchShortcut.appex/Info.plist
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$shortcut_plist")" = com.apple.widgetkit-extension
+          for key in CFBundleShortVersionString CFBundleVersion; do
+            test "$(/usr/libexec/PlistBuddy -c "Print :$key" "$shortcut_plist")" = "$(/usr/libexec/PlistBuddy -c "Print :$key" "$watch_plist")"
           done
           cd staging
           zip -qry ../WatchInterpreter-unsigned.ipa Payload

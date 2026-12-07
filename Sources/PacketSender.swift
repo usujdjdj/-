@@ -10,6 +10,22 @@ final class PacketSender: @unchecked Sendable {
     private let converter: AVAudioConverter
     private let target: AVAudioFormat
     private var packet = Data()
+    private var startupAudio = StartupAudioBuffer()
+    private var voiceDetector = SpeechActivityDetector()
+    private let forwardLock = NSLock()
+    private var forwarding = false
+
+    func enableForwarding() {
+        forwardLock.lock()
+        forwarding = true
+        forwardLock.unlock()
+    }
+
+    private var canForward: Bool {
+        forwardLock.lock()
+        defer { forwardLock.unlock() }
+        return forwarding
+    }
 
     init(session: WCSession, id: String, converter: AVAudioConverter, target: AVAudioFormat) {
         self.session = session
@@ -19,7 +35,6 @@ final class PacketSender: @unchecked Sendable {
     }
 
     func accept(_ buffer: AVAudioPCMBuffer, gate: WatchPlaybackGate) {
-        guard session.isReachable else { packet.removeAll(keepingCapacity: true); return }
         let count = AVAudioFrameCount(ceil(Double(buffer.frameLength) * target.sampleRate / buffer.format.sampleRate)) + 128
         guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: count) else { return }
         var consumed = false
@@ -34,13 +49,16 @@ final class PacketSender: @unchecked Sendable {
         let length = Int(out.frameLength)
         guard length > 0 else { return }
         // Use 50-ms peaks so a trailing syllable is not averaged out across the tap.
-        let voiced = stride(from: 0, to: length, by: 800).contains { start in
-            let end = min(start + 800, length)
-            var power: Float = 0
-            for i in start..<end {
-                if floats[i].isFinite { power += floats[i] * floats[i] }
+        var voiced = false
+        if gate.shouldMeasureInput {
+            for start in stride(from: 0, to: length, by: 800) {
+                let end = min(start + 800, length)
+                var power: Float = 0
+                for i in start..<end {
+                    if floats[i].isFinite { power += floats[i] * floats[i] }
+                }
+                voiced = voiceDetector.observe(power: power / Float(end - start)) || voiced
             }
-            return power / Float(end - start) > 0.000065
         }
         let forwardMic = gate.observeAndShouldForward(voiced: voiced)
         // Send silence while the Watch is speaking so it never retranscribes its own translation.
@@ -53,8 +71,16 @@ final class PacketSender: @unchecked Sendable {
         if packet.count >= 8000 {
             var message = header
             message.append(packet)
-            session.sendMessageData(message, replyHandler: nil, errorHandler: nil)
             packet.removeAll(keepingCapacity: true)
+            if !canForward {
+                startupAudio.keepWhileStarting(message)
+            } else if session.isReachable {
+                for outgoing in startupAudio.drain(with: message) {
+                    session.sendMessageData(outgoing, replyHandler: nil, errorHandler: nil)
+                }
+            } else {
+                startupAudio.discard()
+            }
         }
     }
 }
@@ -65,6 +91,12 @@ final class WatchPlaybackGate: @unchecked Sendable {
     private var releaseAfter: TimeInterval = 0
 
     private var pauseWindow = SpeechPauseWindow()
+
+    var shouldMeasureInput: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !muted && ProcessInfo.processInfo.systemUptime >= releaseAfter
+    }
 
     func observeAndShouldForward(voiced: Bool) -> Bool {
         lock.lock()

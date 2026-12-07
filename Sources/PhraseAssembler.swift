@@ -15,6 +15,7 @@ struct PhraseAssembler {
     private var quietCount = 0
     private var voicedCount = 0
     private var lastDraft = 0
+    private var voiceDetector = SpeechActivityDetector()
 
     mutating func ingest(_ incoming: [Float]) -> [PhraseJob] {
         guard !incoming.isEmpty else { return [] }
@@ -23,9 +24,9 @@ struct PhraseAssembler {
         for start in stride(from: 0, to: incoming.count, by: 800) {
             let block = incoming[start..<min(start + 800, incoming.count)]
             let power = block.reduce(Float(0)) { $0 + $1 * $1 } / Float(block.count)
-            let voice = power > 0.000065
+            let voice = voiceDetector.observe(power: power)
             if rolling.isEmpty && !voice {
-                lead = Array((lead + block).suffix(3200))
+                lead = Array((lead + block).suffix(4800))
                 continue
             }
             if rolling.isEmpty {
@@ -38,7 +39,7 @@ struct PhraseAssembler {
 
             if quietCount >= 12_800 || rolling.count >= 120_000 {
                 if let job = finish() { output.append(job) }
-            } else if voicedCount >= 16_000, rolling.count - lastDraft >= 19_200 {
+            } else if voicedCount >= 12_800, rolling.count - lastDraft >= (lastDraft == 0 ? 14_400 : 19_200) {
                 lastDraft = rolling.count
                 output.append(.init(id: id, samples: rolling, final: false))
             }
@@ -47,7 +48,7 @@ struct PhraseAssembler {
     }
 
     mutating func finish() -> PhraseJob? {
-        let job = voicedCount >= 4_000 ? PhraseJob(id: id, samples: rolling, final: true) : nil
+        let job = voicedCount >= 3_200 ? PhraseJob(id: id, samples: rolling, final: true) : nil
         rolling.removeAll(keepingCapacity: true)
         lead.removeAll(keepingCapacity: true)
         quietCount = 0
@@ -80,4 +81,47 @@ struct SpeechPauseWindow {
         let age = now - lastSample
         return age >= 0 && age <= Self.maxGap && lastSample - quietSince >= Self.pause
     }
+}
+
+
+// Calibrate only on observed quiet background; digital silence must not shift the floor.
+struct SpeechActivityDetector {
+    private var noiseFloor: Float = 0.0000025
+    private var previouslyVoiced = false
+
+    mutating func observe(power: Float) -> Bool {
+        guard power.isFinite, power >= 0 else { return false }
+        let onset = max(Float(0.000013), min(Float(0.0006), noiseFloor * 4 + 0.000003))
+        let threshold = previouslyVoiced ? onset * 0.65 : onset
+        let voiced = power >= threshold
+        if !voiced && power > 0.00000025 {
+            let rate: Float = power > noiseFloor ? 0.12 : 0.04
+            noiseFloor += (power - noiseFloor) * rate
+        }
+        previouslyVoiced = voiced
+        return voiced
+    }
+}
+
+// Keep the opening words in RAM until the phone can accept small ordered batches.
+struct StartupAudioBuffer {
+    static let limit = 32
+    static let maxBurst = 4
+    private var packets: [Data] = []
+
+    var count: Int { packets.count }
+
+    mutating func keepWhileStarting(_ packet: Data) {
+        guard packets.count < Self.limit else { return }
+        packets.append(packet)
+    }
+
+    mutating func drain(with live: Data) -> [Data] {
+        packets.append(live)
+        let outgoing = Array(packets.prefix(Self.maxBurst))
+        packets.removeFirst(outgoing.count)
+        return outgoing
+    }
+
+    mutating func discard() { packets.removeAll(keepingCapacity: true) }
 }
