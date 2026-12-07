@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'Sources/**'
+      - 'Artwork/**'
       - 'Tests/**'
       - 'Podfile'
       - 'project.yml'
@@ -34,6 +35,8 @@ jobs:
           mkdir -p staging/Payload
           ditto build/Build/Products/Release-iphoneos/Interpreter.app staging/Payload/Interpreter.app
           test -d staging/Payload/Interpreter.app/Watch/InterpreterWatch.app
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons' staging/Payload/Interpreter.app/Info.plist
+          test -s staging/Payload/Interpreter.app/Watch/InterpreterWatch.app/Assets.car
           cd staging
           zip -qry ../WatchInterpreter-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4

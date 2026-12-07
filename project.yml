@@ -7,8 +7,8 @@ settings:
   base:
     SWIFT_VERSION: '5.0'
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: '0.2.0'
-    CURRENT_PROJECT_VERSION: '3'
+    MARKETING_VERSION: '0.2.1'
+    CURRENT_PROJECT_VERSION: '4'
 packages:
   WhisperKit:
     url: https://github.com/argmaxinc/WhisperKit.git
@@ -17,9 +17,10 @@ targets:
   Interpreter:
     type: application
     platform: iOS
-    sources: [Sources]
+    sources: [Sources, Artwork/iOS/Assets.xcassets]
     settings:
       base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         PRODUCT_BUNDLE_IDENTIFIER: com.prototype.zhvi
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: 中越同传
@@ -32,9 +33,10 @@ targets:
   InterpreterWatch:
     type: application
     platform: watchOS
-    sources: [Sources]
+    sources: [Sources, Artwork/Watch/Assets.xcassets]
     settings:
       base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         PRODUCT_BUNDLE_IDENTIFIER: com.prototype.zhvi.watchkitapp
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: 中越同传
