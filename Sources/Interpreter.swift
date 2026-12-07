@@ -186,7 +186,10 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     }
     #else
     @Published var preparing = false
+    @Published private(set) var modelProgress: Double?
     @Published var foreground = false
+    private var didCheckOnOpen = false
+    private var modelIssue = "请先在 iPhone 准备离线模型"
     private var model: WhisperKit?
     private var zhToVi: Translator?
     private var viToZh: Translator?
@@ -257,6 +260,10 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         foreground = value
         if value {
             saveHistoryIfUnlocked()
+            if !didCheckOnOpen {
+                didCheckOnOpen = true
+                Task { await prepare(allowDownload: false) }
+            }
         }
     }
 
@@ -284,46 +291,87 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
     }
 
+    private func speechCache(in base: URL) -> URL? {
+        let previous = UserDefaults.standard.string(forKey: "offlineSpeechFolder")
+            .map { base.appendingPathComponent($0, isDirectory: true) }
+        let standard = base.appendingPathComponent("models/argmaxinc/whisperkit-coreml/openai_whisper-small", isDirectory: true)
+        return [previous, standard].compactMap { $0 }.first { folder in
+            ["MelSpectrogram", "AudioEncoder", "TextDecoder"].allSatisfy { name in
+                let url = ModelUtilities.detectModelURL(inFolder: folder, named: name)
+                return FileManager.default.fileExists(atPath: url.path)
+            }
+        }
+    }
+
+    private static func hasLanguage(_ language: TranslateLanguage) -> Bool {
+        let remote = TranslateRemoteModel.translateRemoteModel(language: language)
+        return ModelManager.modelManager().isModelDownloaded(remote)
+    }
+
     func prepare(allowDownload: Bool = true) async {
         guard !preparing && !ready else { return }
         preparing = true
+        modelProgress = nil
         cachedModelFailed = false
-        if !allowDownload { holdBackgroundTime() }
-        status = allowDownload ? "准备离线模型，首次需要联网…" : "加载已有离线模型…"
+        if !allowDownload && !foreground { holdBackgroundTime() }
+        status = "正在检查本机离线模型…"
         defer {
             preparing = false
+            modelProgress = nil
             if !running { releaseBackgroundTime() }
         }
         do {
             let base = try FileManager.default.url(for: .applicationSupportDirectory,
                                                    in: .userDomainMask, appropriateFor: nil, create: true)
                 .appendingPathComponent("OfflineSpeech", isDirectory: true)
-            let relative = UserDefaults.standard.string(forKey: "offlineSpeechFolder")
-            let cached = relative.map { base.appendingPathComponent($0, isDirectory: true) }
-            let folder = cached.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
-            if !allowDownload && (folder == nil || !UserDefaults.standard.bool(forKey: "offlineModelsVerified")) {
-                throw LocalError.message("请先在 iPhone 完成离线模型准备")
+            let cached = speechCache(in: base)
+            let hasChinese = Self.hasLanguage(.chinese)
+            let hasVietnamese = Self.hasLanguage(.vietnamese)
+            if !allowDownload && (cached == nil || !hasChinese || !hasVietnamese) {
+                let missing = [(cached == nil, "语音模型"), (!hasChinese, "中文包"), (!hasVietnamese, "越南语包")]
+                    .filter { $0.0 }.map { $0.1 }.joined(separator: "、")
+                cachedModelFailed = true
+                status = "缺少\(missing)，请在 iPhone 上用 Wi-Fi 下载"
+                modelIssue = status
+                return
             }
+            let folder: URL
+            if let cached {
+                folder = cached
+            } else {
+                status = "正在下载语音模型"
+                folder = try await WhisperKit.download(variant: "openai_whisper-small", downloadBase: base) { progress in
+                    let fraction = progress.fractionCompleted
+                    Task { @MainActor in
+                        guard self.preparing, self.status == "正在下载语音模型",
+                              fraction.isFinite, fraction >= 0, fraction <= 1 else { return }
+                        self.modelProgress = max(self.modelProgress ?? 0, fraction)
+                    }
+                }
+                modelProgress = nil
+            }
+            status = cached == nil ? "正在加载语音模型…" : "正在加载本机语音模型…"
             let speech = try await WhisperKit(WhisperKitConfig(
-                model: "openai_whisper-small", downloadBase: base, modelFolder: folder?.path,
-                verbose: false, load: true, download: folder == nil
+                model: "openai_whisper-small", downloadBase: base, modelFolder: folder.path,
+                verbose: false, load: true, download: false
             ))
-            if let modelPath = speech.modelFolder?.path, modelPath.hasPrefix(base.path + "/") {
-                UserDefaults.standard.set(String(modelPath.dropFirst(base.path.count + 1)), forKey: "offlineSpeechFolder")
+            if folder.path.hasPrefix(base.path + "/") {
+                UserDefaults.standard.set(String(folder.path.dropFirst(base.path.count + 1)), forKey: "offlineSpeechFolder")
             }
             let zh = Translator.translator(options: TranslatorOptions(sourceLanguage: .chinese, targetLanguage: .vietnamese))
             let vi = Translator.translator(options: TranslatorOptions(sourceLanguage: .vietnamese, targetLanguage: .chinese))
-            if allowDownload {
+            if !hasChinese || !hasVietnamese {
+                status = "正在下载缺少的中越翻译包…"
                 try await Self.download(zh)
-                try await Self.download(vi)
-                UserDefaults.standard.set(true, forKey: "offlineModelsVerified")
+                if !Self.hasLanguage(.chinese) || !Self.hasLanguage(.vietnamese) { try await Self.download(vi) }
             }
             model = speech; zhToVi = zh; viToZh = vi
             ready = true
             status = "离线模型已就绪"
         } catch {
             cachedModelFailed = true
-            status = allowDownload ? "模型准备失败，请检查网络后重试" : "请先在 iPhone 准备离线模型"
+            status = allowDownload ? "模型准备失败，请检查网络和存储空间后重试" : "本机模型未能加载，请在 iPhone 上点重试"
+            modelIssue = status
         }
     }
 
@@ -350,12 +398,12 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                 replyHandler(["ready":true])
             } else if self.preparing {
                 replyHandler(["ready":false, "loading":true])
-            } else if UserDefaults.standard.bool(forKey: "offlineModelsVerified"), !self.cachedModelFailed {
+            } else if !self.cachedModelFailed {
                 self.holdBackgroundTime()
                 replyHandler(["ready":false, "loading":true])
                 Task { await self.prepare(allowDownload: false) }
             } else {
-                replyHandler(["ready":false, "reason":"请先在 iPhone 完成一次离线模型准备"])
+                replyHandler(["ready":false, "reason":self.modelIssue])
             }
         }
     }
@@ -551,11 +599,16 @@ struct InterpreterApp: App {
                                 .font(.subheadline).foregroundStyle(.secondary)
                             if !model.ready {
                                 Text(model.status).font(.body)
-                                if model.preparing { ProgressView() }
-                                else {
-                                    Button("准备离线模型") { Task { await model.prepare() } }
+                                if model.preparing {
+                                    if let progress = model.modelProgress {
+                                        ProgressView(value: progress) {
+                                            Text("\(Int(progress * 100))%")
+                                        }
+                                    } else { ProgressView() }
+                                } else {
+                                    Button("准备或重试") { Task { await model.prepare() } }
                                         .buttonStyle(.borderedProminent)
-                                    Text("首次需用 Wi‑Fi 下载。之后翻译在本机运行。")
+                                    Text("已有模型会自动加载。缺少的模型才需要 Wi‑Fi 下载。")
                                         .font(.footnote).foregroundStyle(.secondary)
                                 }
                             } else if model.captions.isEmpty {
