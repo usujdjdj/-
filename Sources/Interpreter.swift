@@ -608,40 +608,38 @@ struct InterpreterApp: App {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 .padding(.horizontal, 10)
             } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 9) {
-                    Label(model.status, systemImage: model.running ? "circle.fill" : "waveform")
-                        .font(.caption2).foregroundStyle(model.running ? Color.blue : Color.secondary)
-                    if let latest = model.captions.last {
-                        Text(latest.original).font(.caption2).foregroundStyle(.secondary).lineLimit(3)
-                        Text(latest.translated).font(.title3.weight(.semibold)).lineLimit(4)
-                    } else if !model.running {
-                        Text("中越同传").font(.headline)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 9) {
+                        if !model.running {
+                            watchStatus
+                        }
+                        if let latest = model.captions.last {
+                            Text(latest.original).font(.caption2).foregroundStyle(.secondary).lineLimit(3)
+                            Text(latest.translated).font(.title3.weight(.semibold)).lineLimit(4)
+                        } else if !model.running {
+                            Text("中越同传").font(.headline)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
+                }
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if model.running {
+                        HStack(spacing: 4) {
+                            watchStatus
+                                .lineLimit(2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            watchControl(running: true)
+                        }
+                        .padding(.horizontal, 6)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 6)
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                Button {
-                    Task { await model.toggle() }
-                } label: {
-                    Label(model.running ? "停止" : "开始同传",
-                          systemImage: model.running ? "stop.fill" : "mic.fill")
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5)
-                        .foregroundStyle(model.running ? Color.primary : Color.blue)
-                        .background((model.running ? Color.gray : Color.blue).opacity(0.22), in: Capsule())
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if !model.running {
+                        watchControl(running: false)
+                            .frame(maxWidth: .infinity)
+                    }
                 }
-                .buttonStyle(.plain)
-                .disabled(model.starting)
-                .opacity(model.starting ? 0.5 : 1)
-                .frame(maxWidth: .infinity)
-            }
             }
             #else
             NavigationStack {
@@ -711,6 +709,33 @@ struct InterpreterApp: App {
             #endif
         }
     }
+
+    #if os(watchOS)
+    private var watchStatus: some View {
+        Label(model.status, systemImage: model.running ? "circle.fill" : "waveform")
+            .font(.caption2)
+            .foregroundStyle(model.running ? Color.blue : Color.secondary)
+    }
+
+    private func watchControl(running: Bool) -> some View {
+        Button {
+            Task { await model.toggle() }
+        } label: {
+            Label(running ? "停止" : "开始同传", systemImage: running ? "stop.fill" : "mic.fill")
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .foregroundStyle(running ? Color.primary : Color.blue)
+                .background((running ? Color.gray : Color.blue).opacity(0.22), in: Capsule())
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.starting)
+        .opacity(model.starting ? 0.5 : 1)
+    }
+    #endif
 }
 
 #if os(watchOS)
