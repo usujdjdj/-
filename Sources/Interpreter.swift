@@ -503,6 +503,14 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     @Published var foreground = false
     @Published private(set) var watchPlaybackEnabled = UserDefaults.standard.object(forKey: "watchPlaybackEnabled") as? Bool ?? true
     private var watchPlaybackRevision = UserDefaults.standard.double(forKey: "watchPlaybackRevision")
+    @Published private(set) var speechBackend = SpeechRecognitionChoice(
+        rawValue: UserDefaults.standard.string(forKey: "speechBackend") ?? ""
+    ) ?? .apple
+    @Published private(set) var speechBackendStatus = "苹果识别待检查"
+    @Published private(set) var appleSpeechNeedsPermission = false
+    private let appleSpeech = AppleOfflineSpeech()
+    private var appleSpeechRetry = [String: Date]()
+    private var appleSpeechLanguage: (id: Int, source: String)?
     @Published private(set) var translationBackend = TranslationBackend(
         rawValue: UserDefaults.standard.string(forKey: "translationBackend") ?? ""
     ) ?? .google
@@ -599,11 +607,47 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         foreground = value
         if value {
             saveHistoryIfUnlocked()
+            refreshSpeechBackendStatus()
             if translationBackend == .apple { refreshAppleTranslation() }
             if !didCheckOnOpen {
                 didCheckOnOpen = true
                 Task { await prepare(allowDownload: false) }
             }
+        }
+    }
+
+    func enableAppleSpeech() async {
+        guard foreground, speechBackend == .apple else { return }
+        await AppleOfflineSpeech.requestAuthorization()
+        refreshSpeechBackendStatus()
+    }
+
+    func chooseSpeechBackend(_ choice: SpeechRecognitionChoice) {
+        speechBackend = choice
+        UserDefaults.standard.set(choice.rawValue, forKey: "speechBackend")
+        appleSpeechRetry.removeAll()
+        appleSpeechLanguage = nil
+        refreshSpeechBackendStatus()
+        if choice == .apple && appleSpeechNeedsPermission {
+            Task { await self.enableAppleSpeech() }
+        }
+    }
+
+    private func refreshSpeechBackendStatus() {
+        appleSpeechNeedsPermission = speechBackend == .apple && AppleOfflineSpeech.authorization == .notDetermined
+        guard speechBackend == .apple else { speechBackendStatus = "识别：WhisperKit 离线"; return }
+        guard AppleOfflineSpeech.authorization == .authorized else {
+            speechBackendStatus = appleSpeechNeedsPermission
+                ? "识别：苹果待授权，当前用 WhisperKit"
+                : "识别：苹果未授权，当前用 WhisperKit"
+            return
+        }
+        let supported = ["zh", "vi"].filter { appleSpeech.canRecognize($0) }
+        switch supported {
+        case ["zh", "vi"]: speechBackendStatus = "识别：苹果本机优先 · 中越"
+        case ["zh"]: speechBackendStatus = "识别：中文用苹果，越南语用 WhisperKit"
+        case ["vi"]: speechBackendStatus = "识别：越南语用苹果，中文用 WhisperKit"
+        default: speechBackendStatus = "识别：苹果本机不可用，当前用 WhisperKit"
         }
     }
 
@@ -886,6 +930,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         sessionStartedAt = Date()
         deletedSessionIDs.removeAll()
         assembler = PhraseAssembler()
+        appleSpeechLanguage = nil
+        appleSpeechRetry.removeAll()
         pending.removeAll()
         captions.removeAll()
         audioAt = Date()
@@ -964,6 +1010,48 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
     }
 
+    private func recognizeUsingSelectedBackend(
+        _ job: PhraseJob, model: WhisperKit, session: String
+    ) async throws -> (text: String, source: String) {
+        if speechBackend == .apple,
+           appleSpeech.canRecognize("zh") || appleSpeech.canRecognize("vi") {
+            // Apple accepts one locale per recognition task; keep Whisper's
+            // automatic language identification so the user never flips a switch.
+            let candidate: String?
+            if let cached = appleSpeechLanguage, cached.id == job.id {
+                candidate = cached.source
+            } else {
+                candidate = try? await model.detectLangauge(audioArray: job.samples).language
+            }
+            guard session == runID else { throw CancellationError() }
+            if speechBackend == .apple, let source = candidate,
+               appleSpeech.canRecognize(source), (appleSpeechRetry[source] ?? .distantPast) <= Date() {
+                let answer = await appleSpeech.recognize(job.samples, source: source, draft: !job.final)
+                guard session == runID else { throw CancellationError() }
+                if speechBackend == .apple, let text = answer?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !text.isEmpty, !TranscriptQuality.hasRepetitionLoop(text) {
+                    appleSpeechLanguage = (job.id, source)
+                    speechBackendStatus = "识别：苹果离线 · \(source == "zh" ? "中文" : "越南语")"
+                    return (text, source)
+                }
+                // Avoid piling slow Apple attempts behind live captions.
+                if speechBackend == .apple {
+                    appleSpeechRetry[source] = Date().addingTimeInterval(20)
+                }
+            }
+            if speechBackend == .apple { speechBackendStatus = "识别：本句用 WhisperKit 离线" }
+        }
+
+        let opts = DecodingOptions(temperatureFallbackCount: job.final ? 1 : 0,
+                                   sampleLength: 128, detectLanguage: true,
+                                   skipSpecialTokens: true, withoutTimestamps: true)
+        let result: [TranscriptionResult] = try await model.transcribe(audioArray: job.samples, decodeOptions: opts)
+        let text = result.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        let han = text.unicodeScalars.contains { (0x3400...0x9fff).contains($0.value) }
+        let source = han || result.first?.language == "zh" ? "zh" : result.first?.language == "vi" ? "vi" : ""
+        return (text, source)
+    }
+
     private func decodeQueue() async {
         defer {
             decoding = false
@@ -973,23 +1061,19 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             let current = runID
             do {
                 guard let model else { return }
-                let opts = DecodingOptions(temperatureFallbackCount: job.final ? 1 : 0,
-                                           sampleLength: 128, detectLanguage: true,
-                                           skipSpecialTokens: true, withoutTimestamps: true)
-                let result: [TranscriptionResult] = try await model.transcribe(audioArray: job.samples, decodeOptions: opts)
+                let speech = try await recognizeUsingSelectedBackend(job, model: model, session: current)
                 guard current == runID else { continue }
 
                 // A queued final has not reached the user yet. Show useful in-flight
                 // drafts now; the serial decoder will replace them with the final.
-                let text = result.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+                let text = speech.text
                 if TranscriptQuality.hasRepetitionLoop(text) {
                     // Keep any already-visible draft, but never finalize or speak it
                     // just because the final decode descended into a loop.
                     if job.final && running { status = "刚才没听清，仍在收音…" }
                     continue
                 }
-                let containsHan = text.unicodeScalars.contains { (0x3400...0x9fff).contains($0.value) }
-                let source = containsHan || result.first?.language == "zh" ? "zh" : result.first?.language == "vi" ? "vi" : ""
+                let source = speech.source
                 let previous = captions.first(where: { $0.id == job.id })
 
                 guard !text.isEmpty, let translator = source == "zh" ? zhToVi : source == "vi" ? viToZh : nil else {
@@ -1164,6 +1248,11 @@ struct InterpreterApp: App {
                                         .multilineTextAlignment(.trailing)
                                 }
                             }
+                            Text(model.speechBackendStatus).font(.caption2).foregroundStyle(.secondary)
+                            if model.appleSpeechNeedsPermission {
+                                Button("启用苹果离线语音识别") { Task { await model.enableAppleSpeech() } }
+                                    .buttonStyle(.bordered)
+                            }
                             ForEach(model.captions) { caption in
                                 iphoneCaption(caption, latest: caption.id == model.captions.last?.id)
                             }
@@ -1212,6 +1301,19 @@ struct InterpreterApp: App {
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) {
                             Menu {
+                                Section("语音识别") {
+                                    ForEach(SpeechRecognitionChoice.allCases, id: \.rawValue) { choice in
+                                        Button {
+                                            model.chooseSpeechBackend(choice)
+                                        } label: {
+                                            if choice == model.speechBackend {
+                                                Label(choice.label, systemImage: "checkmark")
+                                            } else {
+                                                Text(choice.label)
+                                            }
+                                        }
+                                    }
+                                }
                                 Section("翻译引擎") {
                                     ForEach(TranslationBackend.allCases) { engine in
                                         Button {

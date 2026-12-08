@@ -95,3 +95,7 @@ expect(!TranscriptQuality.hasRepetitionLoop("Bạn muốn thử cái này không
 expect(!TranscriptQuality.hasRepetitionLoop("好好好，这个真的很好用。"), "Keep natural Mandarin repeats")
 expect(!TranscriptQuality.hasRepetitionLoop("今天星期几？今天星期几？"), "Keep a repeated real question")
 print("Transcript loop regression checks passed")
+expect(SpeechRecognitionChoice.localeIdentifier(for: "zh") == "zh-CN", "Route Mandarin to its Apple locale")
+expect(SpeechRecognitionChoice.localeIdentifier(for: "vi") == "vi-VN", "Route Vietnamese to its Apple locale")
+expect(SpeechRecognitionChoice.localeIdentifier(for: "en") == nil, "Don't dispatch other languages to Apple's Mandarin or Vietnamese recognizer")
+print("Apple speech locale routing checks passed")

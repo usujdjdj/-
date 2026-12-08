@@ -201,3 +201,22 @@ enum TranscriptQuality {
         return false
     }
 }
+
+enum SpeechRecognitionChoice: String, CaseIterable {
+    case apple, whisper
+
+    var label: String {
+        switch self {
+        case .apple: return "苹果本机优先（试验）"
+        case .whisper: return "WhisperKit 离线"
+        }
+    }
+
+    static func localeIdentifier(for source: String) -> String? {
+        switch source {
+        case "zh": return "zh-CN"
+        case "vi": return "vi-VN"
+        default: return nil
+        }
+    }
+}
