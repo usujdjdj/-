@@ -1330,11 +1330,13 @@ struct InterpreterApp: App {
         WindowGroup {
             #if os(watchOS)
             WatchInterpreterView(model: model)
+                .environment(\.locale, interfaceLocale)
                 .onChange(of: phase, initial: true) { _, value in
                     if value == .active { model.refreshPhoneConnection() }
                 }
             #else
             PhoneInterpreterView(model: model)
+                .environment(\.locale, interfaceLocale)
                 .onChange(of: phase, initial: true) { _, value in
                     model.setForeground(value == .active)
                 }

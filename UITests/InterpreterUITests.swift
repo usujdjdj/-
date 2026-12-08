@@ -71,10 +71,10 @@ final class InterpreterUITests: XCTestCase {
     @MainActor
     func testInterfaceUsesPreferredLanguage() {
         let locales = [
-            (language: "en", title: "Interpreter", settings: "Settings", history: "History", playback: "Watch playback"),
-            (language: "vi", title: "Phiên dịch", settings: "Cài đặt", history: "Lịch sử", playback: "Đọc bản dịch trên đồng hồ"),
-            (language: "ko", title: "통역", settings: "설정", history: "기록", playback: "Apple Watch 음성 재생"),
-            (language: "ru", title: "Переводчик", settings: "Настройки", history: "История", playback: "Озвучивание на часах"),
+            (language: "en", title: "Interpreter", settings: "Settings", history: "History", playback: "Watch playback", layout: "Caption layout", preview: "Live preview"),
+            (language: "vi", title: "Phiên dịch", settings: "Cài đặt", history: "Lịch sử", playback: "Đọc bản dịch trên đồng hồ", layout: "Bố cục phụ đề", preview: "Xem trước trực tiếp"),
+            (language: "ko", title: "통역", settings: "설정", history: "기록", playback: "Apple Watch 음성 재생", layout: "자막 레이아웃", preview: "실시간 미리보기"),
+            (language: "ru", title: "Переводчик", settings: "Настройки", history: "История", playback: "Озвучивание на часах", layout: "Оформление субтитров", preview: "Предпросмотр"),
         ]
 
         for locale in locales {
@@ -85,8 +85,14 @@ final class InterpreterUITests: XCTestCase {
             XCTAssertEqual(heading.label, locale.title)
             XCTAssertEqual(app.buttons["history"].label, locale.history)
             XCTAssertEqual(app.buttons["watch-playback"].label, locale.playback)
+            app.buttons["history"].tap()
+            XCTAssertTrue(app.navigationBars[locale.history].waitForExistence(timeout: 6), locale.language)
+            app.navigationBars[locale.history].buttons.firstMatch.tap()
             app.buttons["settings"].tap()
             XCTAssertTrue(app.navigationBars[locale.settings].waitForExistence(timeout: 6), locale.language)
+            app.buttons["typography-settings"].tap()
+            XCTAssertTrue(app.navigationBars[locale.layout].waitForExistence(timeout: 6), locale.language)
+            XCTAssertTrue(app.staticTexts[locale.preview].waitForExistence(timeout: 6), locale.language)
             screenshot("iphone-language-\(locale.language)")
             app.terminate()
         }

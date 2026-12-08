@@ -232,7 +232,7 @@ struct PhoneTypographySettings: View {
             HStack(spacing: 8) {
                 Text("实时预览").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
-                Button(expanded ? "收起" : "查看全文") { expanded.toggle() }
+                Button(interfaceText(expanded ? "收起" : "查看全文")) { expanded.toggle() }
                     .font(.subheadline)
                     .accessibilityIdentifier("typography-preview-expand")
             }

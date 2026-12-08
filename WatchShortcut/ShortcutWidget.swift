@@ -55,10 +55,10 @@ struct InterpreterShortcutView: View {
 struct InterpreterShortcutWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "dev.zhvi.watch-shortcut", provider: InterpreterShortcutProvider()) { _ in
-            InterpreterShortcutView()
+            InterpreterShortcutView().environment(\.locale, interfaceLocale)
         }
         .configurationDisplayName(Text("UniVoice"))
-        .description(Text("从表盘或智能叠放打开 UniVoice。"))
+        .description(Text(interfaceText("从表盘或智能叠放打开 UniVoice。")))
         .supportedFamilies([.accessoryCircular, .accessoryInline, .accessoryRectangular])
     }
 }

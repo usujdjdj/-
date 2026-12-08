@@ -75,7 +75,7 @@ targets:
   InterpreterWatchShortcut:
     type: app-extension
     platform: watchOS
-    sources: [WatchShortcut/ShortcutWidget.swift, Resources/Interface, Resources/Shortcut]
+    sources: [WatchShortcut/ShortcutWidget.swift, Sources/InterfaceLocalization.swift, Resources/Interface, Resources/Shortcut]
     info:
       path: WatchShortcut/Info.plist
       properties:
