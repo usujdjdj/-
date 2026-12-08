@@ -103,6 +103,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private var queuedSpeech = Set<ObjectIdentifier>()
     private var waitingSpeech: [(id: Int, queuedAt: TimeInterval, utterance: AVSpeechUtterance)] = []
     private var playbackTask: Task<Void, Never>?
+    private var playbackRecovery: Task<Void, Never>?
     private var watchSpeechEnabled = true
     @Published private(set) var watchVoiceChoices = UserDefaults.standard.dictionary(forKey: "watchVoiceChoices") as? [String: String] ?? [:]
     @Published private(set) var watchVoiceRate = WatchSpeechRate(rawValue: UserDefaults.standard.string(forKey: "watchVoiceRate") ?? "") ?? .natural
@@ -264,6 +265,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     func stop(send: Bool = true) {
         playbackTask?.cancel()
         playbackTask = nil
+        playbackRecovery?.cancel()
+        playbackRecovery = nil
         waitingSpeech.removeAll()
         queuedSpeech.removeAll()
         speech.stopSpeaking(at: .immediate)
@@ -291,6 +294,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             let wasSpeaking = !queuedSpeech.isEmpty
             playbackTask?.cancel()
             playbackTask = nil
+            playbackRecovery?.cancel()
+            playbackRecovery = nil
             waitingSpeech.removeAll()
             queuedSpeech.removeAll()
             if wasSpeaking {
@@ -475,10 +480,27 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                     self.queuedSpeech = [ObjectIdentifier(next.utterance)]
                     self.status = "正在播报"
                     self.speech.speak(next.utterance)
+                    self.watchForMissingPlaybackEnd(ObjectIdentifier(next.utterance))
                     return
                 }
                 do { try await Task.sleep(for: .milliseconds(100)) }
                 catch { return }
+            }
+        }
+    }
+
+    private func watchForMissingPlaybackEnd(_ id: ObjectIdentifier) {
+        playbackRecovery?.cancel()
+        playbackRecovery = Task { [weak self] in
+            // Give the system time to start before checking whether it is idle.
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            while !Task.isCancelled {
+                guard let self, self.running, self.queuedSpeech.contains(id) else { return }
+                if !self.speech.isSpeaking {
+                    self.speechEnded(id)
+                    return
+                }
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
             }
         }
     }
@@ -491,6 +513,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             return
         }
         guard queuedSpeech.remove(id) != nil, queuedSpeech.isEmpty else { return }
+        playbackRecovery?.cancel()
+        playbackRecovery = nil
         playbackGate.finishPlayback()
         if running {
             status = "同传中"
@@ -525,7 +549,9 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private var viToZh: Translator?
     private var assembler = PhraseAssembler()
     private var pending = PhraseWorkQueue()
+    private var pendingTranslations = CaptionTranslationQueue()
     private var decoding = false
+    private var translating = false
     private var audioAt = Date.distantPast
     private var watchdog: Task<Void, Never>?
     private var previousIdleTimerSetting: Bool?
@@ -724,7 +750,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     private func releaseBackgroundTimeIfIdle() {
-        if !running && !preparing && !decoding && !historyWriteInFlight {
+        if !running && !preparing && !decoding && !translating && !historyWriteInFlight {
             releaseBackgroundTime()
         }
     }
@@ -933,6 +959,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         appleSpeechLanguage = nil
         appleSpeechRetry.removeAll()
         pending.removeAll()
+        pendingTranslations = CaptionTranslationQueue()
         captions.removeAll()
         audioAt = Date()
         running = true
@@ -968,6 +995,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             if let final = assembler.finish() { queue(final) }
         } else {
             pending.removeAll()
+            pendingTranslations = CaptionTranslationQueue()
             assembler = PhraseAssembler()
             runID = ""
         }
@@ -1006,7 +1034,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         if link.isReachable {
             link.sendMessage(["session": session, "segment": caption.id, "source": caption.source,
                               "original": caption.original, "translated": caption.translated,
-                              "final": caption.final, "engine": (caption.engine ?? .google).rawValue], replyHandler: nil, errorHandler: nil)
+                              "final": caption.final, "engine": caption.engine?.rawValue ?? ""], replyHandler: nil, errorHandler: nil)
         }
     }
 
@@ -1076,31 +1104,64 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                 let source = speech.source
                 let previous = captions.first(where: { $0.id == job.id })
 
-                guard !text.isEmpty, let translator = source == "zh" ? zhToVi : source == "vi" ? viToZh : nil else {
+                guard !text.isEmpty, source == "zh" || source == "vi" else {
                     if job.final, let previous, !previous.final {
-                        // Don't silently lose a visible draft when the final pass recognizes nothing.
-                        publishCaption(Caption(id: previous.id, source: previous.source, original: previous.original,
-                                               translated: previous.translated, final: true, engine: previous.engine), session: current)
+                        queueTranslation(.init(id: job.id, source: previous.source,
+                                               original: previous.original, final: true))
                     }
                     continue
                 }
 
                 let original = CaptionScript.normalize(text, language: source)
-                let translation: (String, TranslationBackend)
-                let preferred = translationBackend.effective(appleReady: appleTranslationReady)
-                if let previous, source == previous.source, original == previous.original,
-                   (previous.engine ?? .google) == preferred {
-                    if !job.final || previous.final { continue }
-                    translation = (previous.translated, previous.engine ?? .google)
-                } else {
-                    translation = try await translateUsingSelectedBackend(original, source: source, google: translator)
+                if previous?.original != original || previous?.source != source {
+                    publishCaption(Caption(id: job.id, source: source, original: original,
+                                           translated: "", final: false), session: current)
                 }
-                guard current == runID else { continue }
-                let caption = Caption(id: job.id, source: source, original: original,
-                                      translated: translation.0, final: job.final, engine: translation.1).withSimplifiedChinese()
-                publishCaption(caption, session: current)
+                queueTranslation(.init(id: job.id, source: source, original: original, final: job.final))
             } catch {
                 if current == runID && running { status = "刚才没听清，仍在收音…" }
+            }
+        }
+    }
+
+    private func queueTranslation(_ job: CaptionTranslationJob) {
+        if !pendingTranslations.enqueue(job) {
+            if running { status = "译文积压，原文仍会显示" }
+            return
+        }
+        guard !translating else { return }
+        translating = true
+        Task { await translateQueue() }
+    }
+
+    private func translateQueue() async {
+        defer {
+            translating = false
+            releaseBackgroundTimeIfIdle()
+        }
+        while let job = pendingTranslations.next() {
+            let session = runID
+            guard let current = captions.first(where: { $0.id == job.id }),
+                  current.original == job.original, current.source == job.source, !current.final,
+                  let translator = job.source == "zh" ? zhToVi : viToZh else { continue }
+            do {
+                let preferred = translationBackend.effective(appleReady: appleTranslationReady)
+                let translation: (String, TranslationBackend)
+                if let engine = current.engine, engine == preferred, !current.translated.isEmpty {
+                    if !job.final { continue }
+                    translation = (current.translated, engine)
+                } else {
+                    translation = try await translateUsingSelectedBackend(job.original, source: job.source, google: translator)
+                }
+                guard session == runID,
+                      let latest = captions.first(where: { $0.id == job.id }),
+                      latest.original == job.original, latest.source == job.source, !latest.final,
+                      !translation.0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                publishCaption(Caption(id: job.id, source: job.source, original: job.original,
+                                       translated: translation.0, final: job.final,
+                                       engine: translation.1).withSimplifiedChinese(), session: session)
+            } catch {
+                if session == runID && running { status = "这句没生成译文，继续收音…" }
             }
         }
     }
@@ -1135,7 +1196,7 @@ struct InterpreterApp: App {
                         .font(.caption2.weight(.medium))
                     if !redactionReasons.contains(.privacy),
                        let caption = model.liveWatchCaption ?? model.lastFinalCaption {
-                        Text(caption.translated)
+                        Text(caption.translated.isEmpty ? caption.original : caption.translated)
                             .font(.headline.weight(.semibold))
                             .lineLimit(5)
                             .privacySensitive()
@@ -1379,11 +1440,13 @@ struct InterpreterApp: App {
                     Text("更新中").font(.caption2).foregroundStyle(Color.blue)
                 }
                 Spacer(minLength: 4)
-                Text((caption.engine ?? .google).attribution)
-                    .font(.caption2).foregroundStyle(.secondary)
+                if let engine = caption.engine {
+                    Text(engine.attribution).font(.caption2).foregroundStyle(.secondary)
+                }
             }
             Text(caption.original).font(.subheadline).foregroundStyle(.secondary).lineSpacing(3)
-            Text(caption.translated).font(.title3.weight(.semibold)).lineSpacing(3)
+            Text(caption.translated.isEmpty ? "正在翻译…" : caption.translated)
+                .font(caption.translated.isEmpty ? .caption : .title3.weight(.semibold)).lineSpacing(3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(13)
@@ -1427,8 +1490,8 @@ struct InterpreterApp: App {
                 .font(.caption2)
                 .foregroundStyle(latest ? model.watchCaptionTheme.sourceText : Color.secondary)
                 .lineLimit(latest ? nil : 2)
-            Text(caption.translated)
-                .font(latest ? .title3.weight(.semibold) : .footnote.weight(.medium))
+            Text(caption.translated.isEmpty ? "正在翻译…" : caption.translated)
+                .font(caption.translated.isEmpty ? .caption2 : latest ? .title3.weight(.semibold) : .footnote.weight(.medium))
                 .foregroundStyle(latest ? model.watchCaptionTheme.mainText : Color.secondary)
                 .lineLimit(latest ? nil : 3)
         }

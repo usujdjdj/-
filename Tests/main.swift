@@ -99,3 +99,22 @@ expect(SpeechRecognitionChoice.localeIdentifier(for: "zh") == "zh-CN", "Route Ma
 expect(SpeechRecognitionChoice.localeIdentifier(for: "vi") == "vi-VN", "Route Vietnamese to its Apple locale")
 expect(SpeechRecognitionChoice.localeIdentifier(for: "en") == nil, "Don't dispatch other languages to Apple's Mandarin or Vietnamese recognizer")
 print("Apple speech locale routing checks passed")
+var fastSpeech = PhraseAssembler()
+var fastJobs = [PhraseJob]()
+for _ in 0..<25 { fastJobs += fastSpeech.ingest(speech) }
+for _ in 0..<3 { fastJobs += fastSpeech.ingest(quiet) }
+expect(fastJobs.contains { $0.final }, "Take a short breath as a cut in sustained speech")
+var backloggedSpeech = PhraseWorkQueue()
+expect(backloggedSpeech.enqueue(.init(id: 0, samples: [0], final: true)), "Queue first final audio")
+expect(backloggedSpeech.enqueue(.init(id: 1, samples: [1], final: true)), "Queue second final audio")
+expect(backloggedSpeech.enqueue(.init(id: 2, samples: [2], final: false)), "Queue newest live speech")
+expect(backloggedSpeech.popNext()?.id == 0 && backloggedSpeech.popNext()?.id == 2 && backloggedSpeech.popNext()?.id == 1,
+       "Don't starve live speech behind several pending finals")
+var translationQueue = CaptionTranslationQueue()
+expect(translationQueue.enqueue(.init(id: 0, source: "zh", original: "第一句", final: true)), "Keep finalized original")
+expect(translationQueue.enqueue(.init(id: 1, source: "vi", original: "Xin chào", final: true)), "Keep second final")
+expect(translationQueue.enqueue(.init(id: 2, source: "zh", original: "刚", final: false)), "Accept live text")
+expect(translationQueue.enqueue(.init(id: 2, source: "zh", original: "刚才那句", final: false)), "Replace old draft")
+expect(translationQueue.next()?.id == 0 && translationQueue.next()?.original == "刚才那句" &&
+       translationQueue.next()?.id == 1 && translationQueue.next() == nil, "Translate only the newest draft without losing pending finals")
+print("Fast speech and translation backlog checks passed")

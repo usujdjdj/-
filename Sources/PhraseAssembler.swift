@@ -38,7 +38,10 @@ struct PhraseAssembler {
             if voice { voicedCount += block.count; quietCount = 0 }
             else { quietCount += block.count }
 
-            if quietCount >= 12_800 || rolling.count >= Self.maxSegmentSamples {
+            // During a long stream, accept a short breath as a cut; don't cut
+            // short phrases at that threshold, or require a long pause to keep up.
+            let longPhraseBreath = rolling.count >= 40_000 && quietCount >= 4_800
+            if quietCount >= 12_800 || longPhraseBreath || rolling.count >= Self.maxSegmentSamples {
                 if let job = finish() { output.append(job) }
             } else if voicedCount >= 12_800, rolling.count - lastDraft >= (lastDraft == 0 ? 14_400 : 19_200) {
                 lastDraft = rolling.count
@@ -64,6 +67,7 @@ struct PhraseWorkQueue {
     private var finals: [PhraseJob] = []
     private var liveDraft: PhraseJob?
     private var latestFinalID = -1
+    private var servedFinal = false
     private let finalLimit = 16
 
     mutating func enqueue(_ job: PhraseJob) -> Bool {
@@ -81,9 +85,13 @@ struct PhraseWorkQueue {
     func hasFinal(for id: Int) -> Bool { finals.contains { $0.id == id } }
 
     mutating func popNext() -> PhraseJob? {
-        if !finals.isEmpty { return finals.removeFirst() }
+        if !finals.isEmpty, !servedFinal || liveDraft == nil {
+            servedFinal = true
+            return finals.removeFirst()
+        }
         let draft = liveDraft
         liveDraft = nil
+        servedFinal = false
         return draft
     }
 
@@ -91,6 +99,41 @@ struct PhraseWorkQueue {
         finals.removeAll(keepingCapacity: true)
         liveDraft = nil
         latestFinalID = -1
+        servedFinal = false
+    }
+}
+
+struct CaptionTranslationJob {
+    let id: Int
+    let source: String
+    let original: String
+    let final: Bool
+}
+
+struct CaptionTranslationQueue {
+    private var finals = [CaptionTranslationJob]()
+    private var liveDraft: CaptionTranslationJob?
+    private var servedFinal = false
+
+    mutating func enqueue(_ job: CaptionTranslationJob) -> Bool {
+        if job.final {
+            guard finals.count < 16 else { return false }
+            if let draft = liveDraft, draft.id <= job.id { liveDraft = nil }
+            finals.append(job)
+        } else {
+            liveDraft = job
+        }
+        return true
+    }
+
+    mutating func next() -> CaptionTranslationJob? {
+        // Finish older lines, but do not starve the draft currently on the watch.
+        if !finals.isEmpty, !servedFinal || liveDraft == nil {
+            servedFinal = true
+            return finals.removeFirst()
+        }
+        defer { liveDraft = nil; servedFinal = false }
+        return liveDraft
     }
 }
 #endif
@@ -99,6 +142,7 @@ struct PhraseWorkQueue {
 // Requires fresh, consecutive microphone reports; missing packets cannot count as a pause.
 struct SpeechPauseWindow {
     static let pause: TimeInterval = 1.15
+    static let playbackTailGuard: TimeInterval = 0.45
     static let maxGap: TimeInterval = 0.65
     private var lastSample: TimeInterval?
     private var quietSince: TimeInterval?

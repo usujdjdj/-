@@ -121,7 +121,8 @@ final class WatchPlaybackGate: @unchecked Sendable {
         defer { lock.unlock() }
         muted = false
         pauseWindow = SpeechPauseWindow()
-        releaseAfter = ProcessInfo.processInfo.systemUptime + 0.25
+        // Also ignore the end of the speaker audio and any brief acoustic tail.
+        releaseAfter = ProcessInfo.processInfo.systemUptime + SpeechPauseWindow.playbackTailGuard
     }
 
     func reset() {
