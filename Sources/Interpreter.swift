@@ -978,8 +978,9 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                                            skipSpecialTokens: true, withoutTimestamps: true)
                 let result: [TranscriptionResult] = try await model.transcribe(audioArray: job.samples, decodeOptions: opts)
                 guard current == runID else { continue }
-                if !job.final && pending.hasFinal(for: job.id) { continue }
 
+                // A queued final has not reached the user yet. Show useful in-flight
+                // drafts now; the serial decoder will replace them with the final.
                 let text = result.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
                 if TranscriptQuality.hasRepetitionLoop(text) {
                     // Keep any already-visible draft, but never finalize or speak it
@@ -1011,7 +1012,6 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                     translation = try await translateUsingSelectedBackend(original, source: source, google: translator)
                 }
                 guard current == runID else { continue }
-                if !job.final && pending.hasFinal(for: job.id) { continue }
                 let caption = Caption(id: job.id, source: source, original: original,
                                       translated: translation.0, final: job.final, engine: translation.1).withSimplifiedChinese()
                 publishCaption(caption, session: current)
@@ -1035,7 +1035,6 @@ struct InterpreterApp: App {
     #if os(watchOS)
     @Environment(\.isLuminanceReduced) private var luminanceReduced
     @Environment(\.redactionReasons) private var redactionReasons
-    @State private var watchCaptionPosition: Int?
     @State private var watchControlsHidden = false
     @AppStorage("watchControlsRevealHintSeen") private var watchControlsRevealHintSeen = false
     @State private var watchVoiceSettingsPresented = false
@@ -1051,7 +1050,7 @@ struct InterpreterApp: App {
                     Label("同传中", systemImage: "waveform")
                         .font(.caption2.weight(.medium))
                     if !redactionReasons.contains(.privacy),
-                       let caption = model.lastFinalCaption ?? model.liveWatchCaption {
+                       let caption = model.liveWatchCaption ?? model.lastFinalCaption {
                         Text(caption.translated)
                             .font(.headline.weight(.semibold))
                             .lineLimit(5)
@@ -1065,54 +1064,47 @@ struct InterpreterApp: App {
             } else {
                 VStack(spacing: 0) {
                     if model.running && !watchControlsHidden { watchSessionHeader }
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 8) {
-                            if !model.running { watchStatus }
-                            if model.captions.isEmpty && (!model.running || model.liveWatchCaption == nil) {
-                                Text(model.running ? "正在听…" : "中越同传").font(.headline)
-                            }
-                            if !model.running {
-                                Button {
-                                    model.refreshInstalledSpeechVoices()
-                                    watchVoiceSettingsPresented = true
-                                } label: {
-                                    Label("播报声音", systemImage: "waveform")
-                                        .font(.caption)
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 8) {
+                                if !model.running { watchStatus }
+                                if model.captions.isEmpty {
+                                    Text(model.running ? "正在听…" : "中越同传").font(.headline)
                                 }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(.secondary)
-                                .disabled(model.starting)
+                                if !model.running {
+                                    Button {
+                                        model.refreshInstalledSpeechVoices()
+                                        watchVoiceSettingsPresented = true
+                                    } label: {
+                                        Label("播报声音", systemImage: "waveform").font(.caption)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(.secondary)
+                                    .disabled(model.starting)
+                                }
+                                ForEach(model.captions) { caption in
+                                    watchCaption(caption, latest: caption.id == model.captions.last?.id)
+                                }
+                                Color.clear.frame(height: 1)
+                                    .accessibilityHidden(true)
+                                    .id("watch-live-bottom")
                             }
-                            ForEach(watchVisibleHistory) { caption in
-                                watchCaption(caption, latest: !model.running && caption.id == model.captions.last?.id)
-                                    .id(caption.id)
-                            }
-                        }
-                        .scrollTargetLayout()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 6)
-                    }
-                    .scrollPosition(id: $watchCaptionPosition, anchor: .bottom)
-                    .contentShape(Rectangle())
-                    .simultaneousGesture(TapGesture().onEnded {
-                        guard watchControlsHidden else { return }
-                        revealWatchControls()
-                    })
-                    .accessibilityAction(named: Text("显示同传控件")) { revealWatchControls() }
-                    .onChange(of: watchVisibleHistory.last?.id, initial: true) { previous, newest in
-                        if newest == nil || watchCaptionPosition == nil || watchCaptionPosition == previous ||
-                            !watchVisibleHistory.contains(where: { $0.id == watchCaptionPosition }) {
-                            watchCaptionPosition = newest
-                        }
-                    }
-
-                    if model.running, let latest = model.liveWatchCaption {
-                        // Live translation does not depend on scroll position or a lazy row being realized.
-                        watchCaption(latest, latest: true, pinned: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 6)
-                            .padding(.bottom, 2)
-                            .onTapGesture { if watchControlsHidden { revealWatchControls() } }
-                            .accessibilityAction(named: Text("显示同传控件")) { revealWatchControls() }
+                        }
+                        .contentShape(Rectangle())
+                        .simultaneousGesture(TapGesture().onEnded {
+                            if watchControlsHidden { revealWatchControls() }
+                        })
+                        .accessibilityAction(named: Text("显示同传控件")) { revealWatchControls() }
+                        // Follow content changes, including when one draft grows
+                        // under the same ID, rather than following only new rows.
+                        .task(id: model.captions.last) {
+                            guard model.running, model.captions.last != nil else { return }
+                            do { try await Task.sleep(for: .milliseconds(35)) } catch { return }
+                            guard model.running, !Task.isCancelled else { return }
+                            proxy.scrollTo("watch-live-bottom", anchor: .bottom)
+                        }
                     }
 
                     if !model.running {
@@ -1311,51 +1303,32 @@ struct InterpreterApp: App {
         watchControlsRevealHintSeen = true
     }
 
-    private var watchVisibleHistory: [Caption] {
-        guard model.running, let live = model.liveWatchCaption else { return model.captions }
-        return model.captions.filter { $0.id != live.id }
-    }
-
     private var watchSessionHeader: some View {
         HStack(alignment: .top, spacing: 4) {
-            if let selected = watchCaptionPosition, let latest = watchVisibleHistory.last, selected != latest.id {
-                Button {
-                    watchCaptionPosition = latest.id
-                } label: {
-                    Label("最新", systemImage: "arrow.down")
-                        .font(.caption2).padding(.top, 6)
-                        .frame(minWidth: 44, minHeight: 44, alignment: .topLeading)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.blue)
-                .accessibilityLabel("回到最新字幕")
-                Spacer(minLength: 0)
-            } else {
-                Button {
-                    watchControlsHidden = true
-                } label: {
-                    watchStatus.lineLimit(2).padding(.top, 6)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("隐藏控制，不会停止同传；再轻点字幕恢复")
+            Button {
+                watchControlsHidden = true
+            } label: {
+                watchStatus.lineLimit(2).padding(.top, 6)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityHint("隐藏控制，不会停止同传；再轻点字幕恢复")
             watchControl(running: true)
         }
         .padding(.horizontal, 6)
     }
 
-    private func watchCaption(_ caption: Caption, latest: Bool, pinned: Bool = false) -> some View {
+    private func watchCaption(_ caption: Caption, latest: Bool) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(caption.original)
                 .font(.caption2)
                 .foregroundStyle(latest ? model.watchCaptionTheme.sourceText : Color.secondary)
-                .lineLimit(pinned ? 2 : latest ? 3 : 2)
+                .lineLimit(latest ? nil : 2)
             Text(caption.translated)
                 .font(latest ? .title3.weight(.semibold) : .footnote.weight(.medium))
                 .foregroundStyle(latest ? model.watchCaptionTheme.mainText : Color.secondary)
-                .lineLimit(pinned ? 4 : latest ? 5 : 3)
+                .lineLimit(latest ? nil : 3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 5)

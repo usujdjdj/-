@@ -24,7 +24,9 @@ var b = PhraseAssembler()
 var long = [PhraseJob]()
 for _ in 0..<150 { long += b.ingest(speech) }
 expect(long.contains(where: { $0.final }), "Long speech must be split automatically")
-expect(long.allSatisfy { $0.samples.count <= 120_000 }, "Bound the decoded audio window")
+expect(long.allSatisfy { $0.samples.count <= PhraseAssembler.maxSegmentSamples }, "Bound the decoded audio window")
+expect(long.filter { $0.final }.count >= 2, "Continuous speaking must yield several finalized rows")
+expect(long.contains { $0.id == 1 && !$0.final }, "The next line must start updating before its final")
 print("Phrase assembler checks passed")
 
 var pause = SpeechPauseWindow()

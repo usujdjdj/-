@@ -9,6 +9,7 @@ struct PhraseJob {
 }
 
 struct PhraseAssembler {
+    static let maxSegmentSamples = 88_000 // 5.5 seconds at 16 kHz, even with no pause.
     private var id = 0
     private var rolling = [Float]()
     private var lead = [Float]()
@@ -37,7 +38,7 @@ struct PhraseAssembler {
             if voice { voicedCount += block.count; quietCount = 0 }
             else { quietCount += block.count }
 
-            if quietCount >= 12_800 || rolling.count >= 120_000 {
+            if quietCount >= 12_800 || rolling.count >= Self.maxSegmentSamples {
                 if let job = finish() { output.append(job) }
             } else if voicedCount >= 12_800, rolling.count - lastDraft >= (lastDraft == 0 ? 14_400 : 19_200) {
                 lastDraft = rolling.count
