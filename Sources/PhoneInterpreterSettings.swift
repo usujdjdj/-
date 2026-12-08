@@ -137,13 +137,12 @@ private struct PhoneInterpreterAdvancedSettings: View {
     var body: some View {
         List {
             Section {
-                Picker("语音识别", selection: Binding(get: { model.speechBackend }, set: model.chooseSpeechBackend)) {
-                    ForEach(SpeechRecognitionChoice.allCases, id: \.rawValue) { choice in
-                        Text(choice.label).tag(choice)
+                ForEach(SpeechRecognitionChoice.allCases, id: \.rawValue) { choice in
+                    optionRow(choice.label, selected: model.speechBackend == choice) {
+                        model.chooseSpeechBackend(choice)
                     }
+                    .accessibilityIdentifier("speech-option-\(choice.rawValue)")
                 }
-                .pickerStyle(.inline)
-                .accessibilityIdentifier("speech-picker")
                 if model.appleSpeechNeedsPermission {
                     Button("启用苹果离线语音识别") { Task { await model.enableAppleSpeech() } }
                 } else if model.appleSpeechPermissionDenied, let url = URL(string: UIApplication.openSettingsURLString) {
@@ -156,21 +155,41 @@ private struct PhoneInterpreterAdvancedSettings: View {
             }
 
             Section {
-                Picker("翻译引擎", selection: Binding(get: { model.translationBackend }, set: model.chooseTranslationBackend)) {
-                    ForEach(TranslationBackend.allCases) { backend in
-                        Text(backend.menuLabel).tag(backend)
+                ForEach(TranslationBackend.allCases) { backend in
+                    optionRow(backend.menuLabel, selected: model.translationBackend == backend) {
+                        model.chooseTranslationBackend(backend)
                     }
+                    .accessibilityIdentifier("translation-option-\(backend.rawValue)")
                 }
-                .pickerStyle(.inline)
-                .accessibilityIdentifier("translation-picker")
             } header: {
                 Text("文字翻译")
             } footer: {
-                Text(model.translationBackendStatus)
+                if model.translationBackend == .apple { Text(model.translationBackendStatus) }
             }
         }
         .navigationTitle("高级设置")
         .navigationBarTitleDisplayMode(.inline)
     }
+
+    private func optionRow(_ label: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(label).foregroundStyle(InterpreterPalette.ink)
+                Spacer(minLength: 6)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(InterpreterPalette.brand)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
 }
 #endif

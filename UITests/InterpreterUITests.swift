@@ -48,9 +48,9 @@ final class InterpreterUITests: XCTestCase {
         XCTAssertTrue(advanced.waitForExistence(timeout: 6), "The advanced settings row is reachable")
         advanced.tap()
         XCTAssertTrue(app.navigationBars["高级设置"].waitForExistence(timeout: 6), "The advanced settings page opens")
-        XCTAssertTrue(app.staticTexts["WhisperKit 离线"].exists)
-        XCTAssertTrue(app.staticTexts.matching(identifier: "Google 离线").firstMatch.exists)
         screenshot("iphone-advanced-settings")
+        XCTAssertTrue(app.buttons["speech-option-whisper"].isHittable, "WhisperKit is a selectable speech option")
+        XCTAssertTrue(app.buttons["translation-option-google"].isHittable, "Google is a selectable translation option")
     }
 
     @MainActor
