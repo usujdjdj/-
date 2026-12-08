@@ -35,6 +35,16 @@ targets:
         weak: true
       - target: InterpreterWatch
         embed: true
+  InterpreterUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.prototype.zhvi.uitests
+    dependencies:
+      - target: Interpreter
   InterpreterWatch:
     type: application
     platform: watchOS
@@ -84,6 +94,9 @@ schemes:
     build:
       targets:
         Interpreter: all
+    test:
+      targets:
+        - InterpreterUITests
   InterpreterWatch:
     build:
       targets:

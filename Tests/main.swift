@@ -76,6 +76,11 @@ expect(warm.count == StartupAudioBuffer.limit, "Startup audio must remain bounde
 expect(warm.drain(with: Data([100])) == (0..<4).map { Data([UInt8($0)]) }, "First words must be sent in order")
 warm.discard()
 expect(warm.count == 0, "Discard removes startup audio")
+var reconnect = StartupAudioBuffer()
+for index in 0..<40 { reconnect.keepWhileDisconnected(Data([UInt8(index)])) }
+expect(reconnect.count == StartupAudioBuffer.limit, "Temporary disconnects must have bounded audio backlog")
+expect(reconnect.drain(with: Data([100])) == (8..<12).map { Data([UInt8($0)]) },
+       "On reconnect send saved PCM in order, retaining the newest audio if the buffer filled")
 print("Quiet speech and startup buffering checks passed")
 
 let older = CaptionRevision(number: 1, final: false)

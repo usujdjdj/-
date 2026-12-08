@@ -91,21 +91,38 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private func connectionChanged(_ value: Bool) {
         reachable = value
         #if os(watchOS)
-        if !value {
+        if value {
+            connectionGrace?.cancel()
+            connectionGrace = nil
+            if !running { refreshPhoneConnection() }
+        } else {
             clearPhoneProbe()
-            if running { stop(send: false) }
-            if !starting { status = "手机已断开" }
-        } else if !running {
-            refreshPhoneConnection()
+            if running {
+                guard connectionGrace == nil else { return }
+                let session = runID
+                connectionGrace = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(InterpreterSessionConnection.audioGrace)) }
+                    catch { return }
+                    guard let self, self.running, self.runID == session else { return }
+                    self.connectionGrace = nil
+                    guard !self.link.isReachable else { return }
+                    self.stop(send: false)
+                    self.status = "与 iPhone 的连接已中断"
+                }
+            } else if !starting {
+                status = "手机已断开"
+            }
         }
         #else
-        if !value && running { endSession(); status = "手表连接已断开" }
+        // A reachability transition can happen while the wrist is lowered.
+        // Terminate only when the existing audio watchdog detects missing PCM.
         if value { publishWatchSpeechSetting() }
         #endif
     }
 
     #if os(watchOS)
     private var engine: AVAudioEngine?
+    private var connectionGrace: Task<Void, Never>?
     private let speech = AVSpeechSynthesizer()
     private let playbackGate = WatchPlaybackGate()
     private var spokenSegments = Set<Int>()
@@ -321,6 +338,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     func stop(send: Bool = true) {
+        connectionGrace?.cancel()
+        connectionGrace = nil
         playbackTask?.cancel()
         playbackTask = nil
         waitingSpeech.removeAll()
@@ -700,6 +719,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     func setForeground(_ value: Bool) {
         foreground = value
+        syncPhoneIdleTimer()
         if value {
             saveHistoryIfUnlocked()
             refreshSpeechBackendStatus()
@@ -1057,16 +1077,14 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         audioAt = Date()
         running = true
         status = "正在听"
-        if foreground && previousIdleTimerSetting == nil {
-            previousIdleTimerSetting = UIApplication.shared.isIdleTimerDisabled
-            UIApplication.shared.isIdleTimerDisabled = true
-        }
+        syncPhoneIdleTimer()
         watchdog = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 guard let self, self.runID == id, self.running else { return }
-                if Date().timeIntervalSince(self.audioAt) > 8 {
+                if Date().timeIntervalSince(self.audioAt) > InterpreterSessionConnection.audioGrace {
                     self.endSession()
+                    self.status = "手表音频已中断，请在手表重新开始"
                     self.notifyWatch("没有收到手表声音，请重新开始")
                     return
                 }
@@ -1076,12 +1094,21 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     private func endSession() { stopPhone(flush: true) }
 
-    private func stopPhone(flush: Bool) {
-        if let previousIdleTimerSetting {
+    private func syncPhoneIdleTimer() {
+        if foreground && running {
+            if previousIdleTimerSetting == nil {
+                previousIdleTimerSetting = UIApplication.shared.isIdleTimerDisabled
+                UIApplication.shared.isIdleTimerDisabled = true
+            }
+        } else if let previousIdleTimerSetting {
             UIApplication.shared.isIdleTimerDisabled = previousIdleTimerSetting
             self.previousIdleTimerSetting = nil
         }
+    }
+
+    private func stopPhone(flush: Bool) {
         running = false
+        syncPhoneIdleTimer()
         watchdog?.cancel()
         watchdog = nil
         if flush {

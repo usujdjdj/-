@@ -58,6 +58,23 @@ struct PhoneInterpreterSettings: View {
 
                 Section {
                     NavigationLink {
+                        List {
+                            Section("常亮显示") {
+                                Text("在手表「设置 → 显示与亮度 → 常亮」开启此功能，并允许「中越同传」显示。支持常亮的手表放下手腕后仍可看低亮字幕。")
+                            }
+                            Section("抬腕返回") {
+                                Text("在手表「设置 → 通用 → 返回时钟」选择较长时间。没有常亮功能的手表仍会按系统设定熄屏。")
+                            }
+                        }
+                        .navigationTitle("手表屏幕")
+                        .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        Label("手表屏幕", systemImage: "applewatch")
+                    }
+                }
+
+                Section {
+                    NavigationLink {
                         PhoneInterpreterAdvancedSettings(model: model)
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {

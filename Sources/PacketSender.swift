@@ -116,7 +116,7 @@ final class PacketSender: @unchecked Sendable {
                 session.sendMessageData(outgoing, replyHandler: nil, errorHandler: nil)
             }
         } else {
-            startupAudio.discard()
+            startupAudio.keepWhileDisconnected(message)
         }
     }
 }

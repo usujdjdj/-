@@ -224,6 +224,10 @@ struct SpeechActivityDetector {
     }
 }
 
+enum InterpreterSessionConnection {
+    static let audioGrace: Double = 8
+}
+
 // Keep the opening words in RAM until the phone can accept small ordered batches.
 struct StartupAudioBuffer {
     static let limit = 32
@@ -234,6 +238,11 @@ struct StartupAudioBuffer {
 
     mutating func keepWhileStarting(_ packet: Data) {
         guard packets.count < Self.limit else { return }
+        packets.append(packet)
+    }
+
+    mutating func keepWhileDisconnected(_ packet: Data) {
+        if packets.count == Self.limit { packets.removeFirst() }
         packets.append(packet)
     }
 

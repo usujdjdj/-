@@ -7,6 +7,7 @@ on:
       - 'Artwork/**'
       - 'WatchShortcut/**'
       - 'Tests/**'
+      - 'UITests/**'
       - 'Podfile'
       - 'project.yml'
       - '.github/workflows/package.yml'
@@ -57,3 +58,44 @@ jobs:
           name: WatchInterpreter-offline-unsigned
           path: WatchInterpreter-unsigned.ipa
           if-no-files-found: error
+
+  interface:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - run: pod install
+      - name: Select and boot an available iPhone simulator
+        run: |
+          iphone_id=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = [d for runtime, items in json.load(sys.stdin)["devices"].items()
+                     if "iOS" in runtime for d in items if d["name"].startswith("iPhone")]
+          if not devices:
+              raise SystemExit("No iPhone simulator is installed")
+          print(sorted(devices, key=lambda d: (not d["name"].endswith("e"), d["name"]))[0]["udid"])
+          ')
+          echo "INTERPRETER_SIM_ID=$iphone_id" >> "$GITHUB_ENV"
+          xcrun simctl boot "$iphone_id"
+          xcrun simctl bootstatus "$iphone_id" -b
+          xcrun simctl status_bar "$iphone_id" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
+      - name: Verify navigation, settings, and large text
+        run: |
+          set -o pipefail
+          xcodebuild -workspace WatchInterpreter.xcworkspace -scheme Interpreter \
+            -destination "platform=iOS Simulator,id=$INTERPRETER_SIM_ID" \
+            -resultBundlePath InterpreterUI.xcresult -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO test | tee /tmp/interpreter-ui-tests.log
+      - name: Export interface captures
+        if: always()
+        run: |
+          if [ -d InterpreterUI.xcresult ]; then
+            xcrun xcresulttool export attachments --path InterpreterUI.xcresult --output-path interface-captures
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Interpreter-interface-captures
+          path: interface-captures
+          if-no-files-found: ignore

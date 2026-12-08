@@ -187,7 +187,7 @@ struct PhoneInterpreterView: View {
 
     private var connectionStatus: some View {
         InterpreterStatusPill(
-            title: model.reachable ? "手表已连接" : "手表未连接",
+            title: model.reachable ? "手表已连接" : model.running ? "正在重连手表" : "手表未连接",
             icon: "applewatch",
             foreground: model.reachable ? InterpreterPalette.positive : InterpreterPalette.muted,
             background: model.reachable ? InterpreterPalette.positivePaper : InterpreterPalette.paper

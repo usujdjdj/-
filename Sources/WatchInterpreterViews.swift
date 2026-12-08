@@ -86,7 +86,8 @@ struct WatchInterpreterView: View {
 
     private var glance: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("同传中", systemImage: "waveform").font(.caption2.weight(.medium))
+            Label(model.reachable ? "同传中" : "正在重连", systemImage: "waveform")
+                .font(.caption2.weight(.medium))
             if !redactionReasons.contains(.privacy), let caption = model.liveWatchCaption ?? model.lastFinalCaption {
                 Text(caption.translated.isEmpty ? caption.original : caption.translated)
                     .font(.headline.weight(.semibold))
@@ -145,7 +146,7 @@ struct WatchInterpreterView: View {
             .buttonStyle(.plain)
             .foregroundStyle(InterpreterPalette.watchBlue)
             .disabled(model.starting)
-            .accessibilityLabel("播报声音")
+            .accessibilityLabel("手表设置")
             .accessibilityIdentifier("watch-voice-settings")
 
             if !model.reachable && !model.starting {
@@ -164,7 +165,7 @@ struct WatchInterpreterView: View {
             Button {
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { controlsHidden = true }
             } label: {
-                Label(model.status, systemImage: "waveform")
+                Label(model.reachable ? model.status : "正在重连 iPhone", systemImage: "waveform")
                     .font(.caption2.weight(.medium))
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
@@ -276,7 +277,7 @@ struct WatchVoiceSettings: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("音色") {
+                Section("播报声音") {
                     ForEach(WatchSpeechLanguage.allCases) { language in
                         NavigationLink {
                             WatchLanguageVoiceSettings(model: model, language: language)
@@ -297,8 +298,23 @@ struct WatchVoiceSettings: View {
                         Label("语速与音高", systemImage: "slider.horizontal.3")
                     }
                 }
+                Section {
+                    NavigationLink {
+                        List {
+                            Section("常亮显示") {
+                                Text("在手表「设置 → 显示与亮度 → 常亮」开启此功能。支持常亮的手表放下手腕后也可看低亮字幕。")
+                            }
+                            Section("抬腕返回") {
+                                Text("在手表「设置 → 通用 → 返回时钟」选择较长时间。没有常亮功能的手表仍会按系统设定熄屏。")
+                            }
+                        }
+                        .navigationTitle("抬腕与常亮")
+                    } label: {
+                        Label("抬腕与常亮", systemImage: "applewatch")
+                    }
+                }
             }
-            .navigationTitle("播报声音")
+            .navigationTitle("手表设置")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
