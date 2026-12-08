@@ -83,3 +83,13 @@ expect(TranslationBackend.apple.effective(appleReady: false) == .google, "Reques
 expect(TranslationBackend.apple.effective(appleReady: true) == .apple, "Use Apple only after availability is checked")
 expect(TranslationBackend.google.effective(appleReady: true) == .google, "Do not override the user's Google setting")
 print("Translation engine routing checks passed")
+
+let vietnameseLoop = "Cái này là một cái " + String(repeating: "mạng ", count: 34) + "mạ"
+expect(TranscriptQuality.hasRepetitionLoop(vietnameseLoop), "Treat the reported Vietnamese loop as invalid before translation")
+expect(TranscriptQuality.hasRepetitionLoop("Cái này " + String(repeating: "RẤT, đẹp! ", count: 5)), "Match phrase loops despite punctuation")
+expect(TranscriptQuality.hasRepetitionLoop("这个是一个" + String(repeating: "网络", count: 20)), "Detect unspaced Chinese loops")
+expect(!TranscriptQuality.hasRepetitionLoop("Không, không, không. Cái này rất đẹp, giá cũng rẻ."), "Keep normal speech repetitions")
+expect(!TranscriptQuality.hasRepetitionLoop("Bạn muốn thử cái này không? Mạng ở đây hơi chậm."), "Keep ordinary Vietnamese")
+expect(!TranscriptQuality.hasRepetitionLoop("好好好，这个真的很好用。"), "Keep natural Mandarin repeats")
+expect(!TranscriptQuality.hasRepetitionLoop("今天星期几？今天星期几？"), "Keep a repeated real question")
+print("Transcript loop regression checks passed")

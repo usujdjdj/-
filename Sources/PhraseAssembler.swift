@@ -159,3 +159,44 @@ struct StartupAudioBuffer {
 
     mutating func discard() { packets.removeAll(keepingCapacity: true) }
 }
+
+// Whisper can loop over the same token or short phrase after short/noisy audio.
+// Reject only long, consecutive runs: ordinary hesitations and scattered repeats are valid.
+enum TranscriptQuality {
+    static func hasRepetitionLoop(_ text: String) -> Bool {
+        let lower = text.lowercased().precomposedStringWithCanonicalMapping
+        let words = lower.split { character in
+            !character.isLetter && !character.isNumber
+        }
+        if hasRun(words, limits: [8, 5, 4, 4]) { return true }
+
+        // Chinese typically has no spaces. Check each contiguous Han span separately
+        // so Vietnamese words and natural repetitions across punctuation aren't joined.
+        var han: [Unicode.Scalar] = []
+        for scalar in lower.unicodeScalars {
+            if (0x3400...0x9fff).contains(scalar.value) {
+                han.append(scalar)
+            } else if !han.isEmpty {
+                if hasRun(han, limits: [10, 6, 5, 4]) { return true }
+                han.removeAll(keepingCapacity: true)
+            }
+        }
+        return hasRun(han, limits: [10, 6, 5, 4])
+    }
+
+    private static func hasRun<Token: Equatable>(_ tokens: [Token], limits: [Int]) -> Bool {
+        for (index, count) in limits.enumerated() {
+            let period = index + 1
+            let span = count * period
+            guard tokens.count >= span else { continue }
+            for start in 0...(tokens.count - span) {
+                var offset = period
+                while offset < span && tokens[start + offset] == tokens[start + offset % period] {
+                    offset += 1
+                }
+                if offset == span { return true }
+            }
+        }
+        return false
+    }
+}

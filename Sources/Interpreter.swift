@@ -981,6 +981,12 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                 if !job.final && pending.hasFinal(for: job.id) { continue }
 
                 let text = result.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+                if TranscriptQuality.hasRepetitionLoop(text) {
+                    // Keep any already-visible draft, but never finalize or speak it
+                    // just because the final decode descended into a loop.
+                    if job.final && running { status = "刚才没听清，仍在收音…" }
+                    continue
+                }
                 let containsHan = text.unicodeScalars.contains { (0x3400...0x9fff).contains($0.value) }
                 let source = containsHan || result.first?.language == "zh" ? "zh" : result.first?.language == "vi" ? "vi" : ""
                 let previous = captions.first(where: { $0.id == job.id })
