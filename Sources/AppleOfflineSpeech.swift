@@ -46,7 +46,7 @@ final class AppleOfflineSpeech {
     @MainActor
     final class Stream {
         private let request = SFSpeechAudioBufferRecognitionRequest()
-        private let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
+        private let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)
         private var task: SFSpeechRecognitionTask?
         private var ended = false
 
@@ -68,7 +68,7 @@ final class AppleOfflineSpeech {
         }
 
         func append(_ samples: [Float]) {
-            guard task != nil, !ended, !samples.isEmpty,
+            guard task != nil, !ended, !samples.isEmpty, let format,
                   let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
                   let target = buffer.floatChannelData?.pointee else { return }
             buffer.frameLength = AVAudioFrameCount(samples.count)

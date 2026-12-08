@@ -97,6 +97,39 @@ struct PhraseAssembler {
     }
 }
 
+enum RecognitionEngine {
+    case apple, whisper
+}
+
+struct RecognitionRace {
+    private(set) var draftWinner: RecognitionEngine?
+    private(set) var finalWinner: RecognitionEngine?
+
+    mutating func accept(_ engine: RecognitionEngine, final: Bool) -> Bool {
+        guard finalWinner == nil else { return false }
+        if final { finalWinner = engine }
+        else {
+            guard draftWinner == nil || draftWinner == engine else { return false }
+            draftWinner = engine
+        }
+        return true
+    }
+
+    mutating func dropAppleDraft() {
+        if draftWinner == .apple { draftWinner = nil }
+    }
+}
+
+struct SessionSpeechLanguage {
+    private(set) var source: String?
+    private var latestSegment = -1
+
+    mutating func observe(_ source: String?, segment: Int) {
+        guard segment >= latestSegment else { return }
+        self.source = source
+        latestSegment = segment
+    }
+}
 #endif
 
 struct CaptionRevision: Comparable {

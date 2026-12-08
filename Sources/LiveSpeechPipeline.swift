@@ -12,10 +12,6 @@ final class LiveSpeechPipeline {
         let final: Bool
     }
 
-    enum Backend: Equatable {
-        case apple, whisper
-    }
-
     @MainActor
     private final class Segment {
         let id: Int
@@ -24,7 +20,7 @@ final class LiveSpeechPipeline {
         var apple: AppleOfflineSpeech.Stream?
         var appleFailed = false
         var languageUncertain = false
-        var draftWinner: Backend?
+        var race = RecognitionRace()
         var finalJob: PhraseJob?
         var whisper: Task<Void, Never>?
         var ticket: StopDecoding?
@@ -73,10 +69,18 @@ final class LiveSpeechPipeline {
 
     private let apple = AppleOfflineSpeech()
     private var segments: [Int: Segment] = [:]
-    private var language: String?
-    private var lastLanguageID = -1
+    private var language = SessionSpeechLanguage()
     private var languageProbe: (id: Int, generation: Int)?
-    var choice: SpeechRecognitionChoice = .apple
+    var choice: SpeechRecognitionChoice = .apple {
+        didSet {
+            guard choice != oldValue, choice == .whisper else { return }
+            for segment in Array(segments.values) {
+                segment.cancelApple()
+                segment.race.dropAppleDraft()
+                if segment.finalJob != nil && segment.whisper == nil { close(segment, success: false) }
+            }
+        }
+    }
     var isBusy: Bool { !segments.isEmpty }
 
     var transcript: ((Int, Transcript, TimeInterval, TimeInterval?) -> Void)?
@@ -90,8 +94,7 @@ final class LiveSpeechPipeline {
             segment.cancelApple()
         }
         segments.removeAll()
-        language = nil
-        lastLanguageID = -1
+        language = SessionSpeechLanguage()
         languageProbe = nil
     }
 
@@ -102,7 +105,13 @@ final class LiveSpeechPipeline {
             if let current = segments[id] {
                 segment = current
             } else {
-                let locale = choice == .apple ? [language, "zh", "vi"].compactMap { $0 }.first(where: apple.canRecognize) : nil
+                let oldest = id - 6
+                for stale in Array(segments.values) where stale.id < oldest && stale.whisper == nil {
+                    close(stale, success: false)
+                }
+                let locale = choice == .apple
+                    ? [language.source, "zh", "vi"].compactMap { $0 }.first { apple.canRecognize($0) }
+                    : nil
                 segment = Segment(id: id, startedAt: startedAt, appleLocale: locale)
                 segments[id] = segment
                 startApple(segment)
@@ -119,7 +128,7 @@ final class LiveSpeechPipeline {
                 }
                 segment.apple?.end()
                 startWhisper(job, segment: segment, model: model)
-            } else if segment.draftWinner != .apple && segment.whisper == nil {
+            } else if segment.race.draftWinner != .apple && segment.whisper == nil {
                 startWhisper(job, segment: segment, model: model)
             }
         case let .discard(id):
@@ -139,21 +148,21 @@ final class LiveSpeechPipeline {
         let text = update.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let evidence = Self.languageEvidence(text)
         let plausible = !text.isEmpty && !TranscriptQuality.hasRepetitionLoop(text)
-            && (evidence == source || (evidence == nil && language == source))
+            && (evidence == source || (evidence == nil && language.source == source))
             && (update.confidence.map { $0 >= 0.45 } ?? true)
         if !text.isEmpty && !plausible && (evidence != nil || update.confidence != nil) {
             segment.languageUncertain = true
         }
         if plausible {
             if segment.finalJob != nil && update.final {
-                accept(.init(text: text, source: source, engine: "Apple", final: true), segment: segment)
+                if segment.race.accept(.apple, final: true) {
+                    accept(.init(text: text, source: source, engine: "Apple", final: true), segment: segment)
+                }
                 return
             }
-            if segment.draftWinner != .whisper {
-                if segment.draftWinner == nil {
-                    segment.draftWinner = .apple
-                    if segment.finalJob == nil { cancelWhisper(segment) }
-                }
+            let firstDraft = segment.race.draftWinner == nil
+            if segment.race.accept(.apple, final: false) {
+                if firstDraft && segment.finalJob == nil { cancelWhisper(segment) }
                 accept(.init(text: text, source: source, engine: "Apple", final: false), segment: segment)
             }
         }
@@ -171,9 +180,9 @@ final class LiveSpeechPipeline {
         let ticket = StopDecoding()
         segment.ticket = ticket
 
-        let shouldProbe = (language == nil || segment.languageUncertain) && languageProbe == nil
+        let shouldProbe = (language.source == nil || segment.languageUncertain) && languageProbe == nil
         if shouldProbe { languageProbe = (job.id, generation) }
-        let locale = shouldProbe ? nil : language ?? segment.appleLocale ?? "zh"
+        let locale = shouldProbe ? nil : language.source ?? segment.appleLocale ?? "zh"
         let options = DecodingOptions(language: locale, temperatureFallbackCount: 0, sampleLength: 128,
                                       detectLanguage: shouldProbe, skipSpecialTokens: true, withoutTimestamps: true,
                                       windowClipTime: 0)
@@ -211,7 +220,7 @@ final class LiveSpeechPipeline {
 
     private func whisperPartial(_ text: String, source: String, tokenCount: Int, segment: Segment, generation: Int) {
         guard segments[segment.id] === segment, segment.generation == generation,
-              segment.draftWinner != .apple, tokenCount > segment.tokenCount else { return }
+              segment.race.draftWinner != .apple, tokenCount > segment.tokenCount else { return }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.count >= 2, !TranscriptQuality.hasRepetitionLoop(text) else { return }
         if let evidence = Self.languageEvidence(text), evidence != source {
@@ -219,11 +228,11 @@ final class LiveSpeechPipeline {
             return
         }
         segment.tokenCount = tokenCount
-        if segment.draftWinner == nil {
-            segment.draftWinner = .whisper
-            if segment.finalJob == nil { segment.cancelApple() }
+        let firstDraft = segment.race.draftWinner == nil
+        if segment.race.accept(.whisper, final: false) {
+            if firstDraft && segment.finalJob == nil { segment.cancelApple() }
+            accept(.init(text: text, source: source, engine: "WhisperKit", final: false), segment: segment)
         }
-        accept(.init(text: text, source: source, engine: "WhisperKit", final: false), segment: segment)
     }
 
     private func whisperEnded(_ result: TranscriptionResult?, segment: Segment, generation: Int) {
@@ -241,14 +250,14 @@ final class LiveSpeechPipeline {
             && result?.segments.contains(where: { $0.avgLogprob >= -1.0 && $0.noSpeechProb < 0.6 }) == true
         if !plausible {
             segment.languageUncertain = true
-            invalidateLanguage(for: segment.id)
+            language.observe(nil, segment: segment.id)
         }
         if plausible, let source, wasProbe {
-            cacheLanguage(source, for: segment.id)
+            language.observe(source, segment: segment.id)
             segment.languageUncertain = false
         }
         if segment.finalJob != nil {
-            if plausible, let source {
+            if plausible, let source, segment.race.accept(.whisper, final: true) {
                 accept(.init(text: text, source: source, engine: "WhisperKit", final: true), segment: segment)
             } else if segment.apple == nil {
                 close(segment, success: false)
@@ -258,7 +267,7 @@ final class LiveSpeechPipeline {
 
     private func accept(_ result: Transcript, segment: Segment) {
         if result.final {
-            cacheLanguage(result.source, for: segment.id)
+            language.observe(result.source, segment: segment.id)
             let endpoint = segment.finalJob?.endpointAt
             close(segment, success: true)
             transcript?(segment.id, result, segment.startedAt, endpoint)
@@ -268,18 +277,6 @@ final class LiveSpeechPipeline {
             segment.previous = result
             transcript?(segment.id, result, segment.startedAt, nil)
         }
-    }
-
-    private func cacheLanguage(_ source: String, for id: Int) {
-        guard id >= lastLanguageID else { return }
-        language = source
-        lastLanguageID = id
-    }
-
-    private func invalidateLanguage(for id: Int) {
-        guard id >= lastLanguageID else { return }
-        language = nil
-        lastLanguageID = id
     }
 
     private func cancelWhisper(_ segment: Segment) {

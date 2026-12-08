@@ -126,6 +126,16 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private var phoneProbeTimeout: Task<Void, Never>?
     private var phoneClockOffset: TimeInterval?
     private var clockUncertainty: TimeInterval?
+    private struct PhoneStartupReply {
+        let ready: Bool
+        let loading: Bool
+        let reason: String
+        let enabled: Bool?
+        let revision: Double?
+        let theme: String?
+        let phoneUptime: TimeInterval?
+        let receivedAt: TimeInterval
+    }
     private var activeSpeechTiming: (utterance: ObjectIdentifier, segment: Int, finalAt: TimeInterval?, receivedAt: TimeInterval)?
 
     @Published var starting = false
@@ -256,31 +266,34 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         for _ in 0..<16 {
             guard startAttemptID == id else { throw CancellationError() }
             let sentAt = ProcessInfo.processInfo.systemUptime
-            let result = try await withCheckedThrowingContinuation { (c: CheckedContinuation<(Bool, Bool, String, Bool?, Double?, String?, Double?, Double), Error>) in
+            let result = try await withCheckedThrowingContinuation { (c: CheckedContinuation<PhoneStartupReply, Error>) in
                 link.sendMessage(["kind":"start", "session":id], replyHandler: { reply in
-                    c.resume(returning: (reply["ready"] as? Bool == true,
-                                         reply["loading"] as? Bool == true,
-                                         reply["reason"] as? String ?? "请先在 iPhone 准备离线模型",
-                                         reply["speechEnabled"] as? Bool, reply["speechRevision"] as? Double,
-                                         reply["captionTheme"] as? String, reply["phoneUptime"] as? Double,
-                                         ProcessInfo.processInfo.systemUptime))
+                    c.resume(returning: PhoneStartupReply(
+                        ready: reply["ready"] as? Bool == true,
+                        loading: reply["loading"] as? Bool == true,
+                        reason: reply["reason"] as? String ?? "请先在 iPhone 准备离线模型",
+                        enabled: reply["speechEnabled"] as? Bool,
+                        revision: reply["speechRevision"] as? Double,
+                        theme: reply["captionTheme"] as? String,
+                        phoneUptime: reply["phoneUptime"] as? Double,
+                        receivedAt: ProcessInfo.processInfo.systemUptime))
                 }, errorHandler: { _ in
                     c.resume(throwing: LocalError.message("没能唤醒 iPhone，请确认手机在附近"))
                 })
             }
             guard startAttemptID == id else { throw CancellationError() }
-            if result.0 {
-                if let phoneTime = result.6, phoneTime.isFinite {
-                    let halfRoundTrip = (result.7 - sentAt) / 2
+            if result.ready {
+                if let phoneTime = result.phoneUptime, phoneTime.isFinite {
+                    let halfRoundTrip = (result.receivedAt - sentAt) / 2
                     phoneClockOffset = sentAt + halfRoundTrip - phoneTime
                     clockUncertainty = halfRoundTrip
                 }
-                if let enabled = result.3, let revision = result.4 {
-                    applyWatchSettings(enabled, theme: result.5, revision: revision)
+                if let enabled = result.enabled, let revision = result.revision {
+                    applyWatchSettings(enabled, theme: result.theme, revision: revision)
                 }
                 return
             }
-            guard result.1 else { throw LocalError.message(result.2) }
+            guard result.loading else { throw LocalError.message(result.reason) }
             status = "已收音，手机加载模型…"
             try await Task.sleep(for: .seconds(1))
         }
@@ -575,6 +588,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         var startedAt: TimeInterval
         var endpointAt: TimeInterval?
         var didLogDraft = false
+        var didLogDraftTranslation = false
+        var speechEngine: String = ""
     }
 
     private var liveLines: [Int: LiveLine] = [:]
@@ -970,7 +985,9 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             }
         }
         let receivedAt = ProcessInfo.processInfo.systemUptime
-        Task { @MainActor in
+        // WatchConnectivity calls its delegate serially. Preserve that order
+        // when replayed and live PCM arrive back-to-back.
+        DispatchQueue.main.async {
             guard self.running, self.runID == id, let model = self.model else { return }
             self.audioAt = Date()
             for update in self.assembler.ingestStreaming(samples, receivedAt: receivedAt) {
@@ -1074,7 +1091,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         line.text = text
         line.final = transcript.final
         line.endpointAt = endpoint
-        line.revision += 1
+        line.speechEngine = transcript.engine
 
         if !transcript.final && !line.didLogDraft {
             let delay = milliseconds(ProcessInfo.processInfo.systemUptime - startedAt)
@@ -1162,13 +1179,18 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private func render(id: Int, translation: String, engine: TranslationBackend?, final: Bool) {
         guard var line = liveLines[id] else { return }
         line.revision += 1
+        let now = ProcessInfo.processInfo.systemUptime
+        if !final && !translation.isEmpty && !line.didLogDraftTranslation {
+            line.didLogDraftTranslation = true
+            let delay = milliseconds(now - line.startedAt)
+            latencyLog.notice("run=\(self.runID, privacy: .public) segment=\(id) draft_translation_ms=\(delay)")
+        }
         liveLines[id] = line
         let caption = Caption(id: id, source: line.source, original: line.text, translated: translation,
                               final: final, engine: engine, version: line.revision).withSimplifiedChinese()
-        let now = ProcessInfo.processInfo.systemUptime
         if final {
             let delay = milliseconds(now - (line.endpointAt ?? line.startedAt))
-            latencyLog.notice("run=\(self.runID, privacy: .public) segment=\(id) final_ms=\(delay)")
+            latencyLog.notice("run=\(self.runID, privacy: .public) segment=\(id) final_ms=\(delay) speech=\(line.speechEngine, privacy: .public)")
         }
         if let existing = captions.firstIndex(where: { $0.id == id }) {
             guard captions[existing].revision < caption.revision else { return }

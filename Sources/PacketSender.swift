@@ -67,7 +67,7 @@ final class PacketSender: @unchecked Sendable {
         if keepForReplay != buffering {
             flushPacket()
             if !keepForReplay {
-                for recorded in playbackAudio.drain() { forward(recorded) }
+                replayBufferedAudio()
             }
             buffering = keepForReplay
         }
@@ -90,6 +90,20 @@ final class PacketSender: @unchecked Sendable {
             forward(packet)
         }
         packet.removeAll(keepingCapacity: true)
+    }
+
+    private func replayBufferedAudio() {
+        // Keep replay messages below the phone's 40 KB limit and avoid a
+        // burst of one WatchConnectivity message per tap callback.
+        var batch = Data()
+        for recorded in playbackAudio.drain() {
+            if batch.count + recorded.count > 16_000 {
+                forward(batch)
+                batch.removeAll(keepingCapacity: true)
+            }
+            batch.append(recorded)
+        }
+        if !batch.isEmpty { forward(batch) }
     }
 
     private func forward(_ audio: Data) {
