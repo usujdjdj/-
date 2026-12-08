@@ -33,7 +33,7 @@ enum WatchCaptionTheme: String, CaseIterable, Identifiable {
     var sourceText: Color { self == .paper ? Color(white: 0.31) : Color(white: 0.80) }
 }
 
-struct Caption: Identifiable, Codable, Hashable {
+struct Caption: Identifiable, Codable, Hashable, Sendable {
     let id: Int
     let source: String
     let original: String
@@ -100,11 +100,12 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private let playbackGate = WatchPlaybackGate()
     private var spokenSegments = Set<Int>()
     private var queuedSpeech = Set<ObjectIdentifier>()
-    private var waitingSpeech: [(id: Int, utterance: AVSpeechUtterance)] = []
+    private var waitingSpeech: [(id: Int, queuedAt: TimeInterval, utterance: AVSpeechUtterance)] = []
     private var playbackTask: Task<Void, Never>?
     private var watchSpeechEnabled = true
     @Published private(set) var watchVoiceChoices = UserDefaults.standard.dictionary(forKey: "watchVoiceChoices") as? [String: String] ?? [:]
     @Published private(set) var watchVoiceRate = WatchSpeechRate(rawValue: UserDefaults.standard.string(forKey: "watchVoiceRate") ?? "") ?? .natural
+    @Published private(set) var watchVoicePitch = WatchSpeechPitch(rawValue: UserDefaults.standard.string(forKey: "watchVoicePitch") ?? "") ?? .original
     @Published private(set) var installedSpeechVoices: [AVSpeechSynthesisVoice] = []
     @Published private(set) var speechPreviewStatus: String?
     private var previewUtteranceID: ObjectIdentifier?
@@ -115,6 +116,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private var phoneProbeTimeout: Task<Void, Never>?
     @Published var starting = false
     @Published private(set) var lastFinalCaption: Caption?
+    @Published private(set) var liveWatchCaption: Caption?
 
     func refreshPhoneConnection() {
         guard !running, !starting else { return }
@@ -212,6 +214,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             spokenSegments.removeAll()
             captions.removeAll()
             lastFinalCaption = nil
+            liveWatchCaption = nil
             running = true
             sender.enableForwarding()
             status = "同传中"
@@ -335,6 +338,9 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                 self.captions.sort { $0.id < $1.id }
                 if self.captions.count > 12 { self.captions.removeFirst(self.captions.count - 12) }
             }
+            if id >= (self.liveWatchCaption?.id ?? -1) {
+                self.liveWatchCaption = caption
+            }
             if caption.final && id >= (self.lastFinalCaption?.id ?? -1) {
                 self.lastFinalCaption = caption
             }
@@ -351,7 +357,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             return
         }
         let utterance = makeWatchUtterance(caption.translated, voice: voice)
-        waitingSpeech.append((caption.id, utterance))
+        waitingSpeech.append((caption.id, ProcessInfo.processInfo.systemUptime, utterance))
         scheduleSpeech()
     }
 
@@ -359,6 +365,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = voice
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * watchVoiceRate.multiplier
+        utterance.pitchMultiplier = watchVoicePitch.multiplier
         utterance.postUtteranceDelay = 0.12
         return utterance
     }
@@ -422,6 +429,15 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         UserDefaults.standard.set(rate.rawValue, forKey: "watchVoiceRate")
     }
 
+    func chooseWatchSpeechPitch(_ pitch: WatchSpeechPitch) {
+        watchVoicePitch = pitch
+        UserDefaults.standard.set(pitch.rawValue, forKey: "watchVoicePitch")
+    }
+
+    func watchVoiceName(_ language: WatchSpeechLanguage) -> String {
+        voiceForWatch(language)?.name ?? "不可用"
+    }
+
     private func voiceForWatch(_ language: WatchSpeechLanguage) -> AVSpeechSynthesisVoice? {
         if !didReadInstalledSpeechVoices { refreshInstalledSpeechVoices() }
         if let id = watchVoiceChoices[language.rawValue],
@@ -442,13 +458,20 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         playbackTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self, self.running else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                // Keep old text in the captions, but don't read stale audio over the current conversation.
+                self.waitingSpeech.removeAll { now - $0.queuedAt > 10 }
+                if self.waitingSpeech.isEmpty {
+                    self.playbackTask = nil
+                    return
+                }
                 if self.playbackGate.tryBeginPlayback() {
                     self.playbackTask = nil
-                    let batch = self.waitingSpeech.sorted { $0.id < $1.id }
-                    self.waitingSpeech.removeAll()
-                    self.queuedSpeech = Set(batch.map { ObjectIdentifier($0.utterance) })
+                    self.waitingSpeech.sort { $0.id < $1.id }
+                    let next = self.waitingSpeech.removeFirst()
+                    self.queuedSpeech = [ObjectIdentifier(next.utterance)]
                     self.status = "正在播报"
-                    for entry in batch { self.speech.speak(entry.utterance) }
+                    self.speech.speak(next.utterance)
                     return
                 }
                 do { try await Task.sleep(for: .milliseconds(100)) }
@@ -483,7 +506,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private var zhToVi: Translator?
     private var viToZh: Translator?
     private var assembler = PhraseAssembler()
-    private var pending: [PhraseJob] = []
+    private var pending = PhraseWorkQueue()
     private var decoding = false
     private var audioAt = Date.distantPast
     private var watchdog: Task<Void, Never>?
@@ -491,6 +514,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     @Published private(set) var history: [SavedConversation] = []
     private var historyLoaded = false
     private var historyPending = false
+    private var historyWriteInFlight = false
+    private var historyRevision = 0
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var cachedModelFailed = false
     @Published private(set) var historyError = false
@@ -506,6 +531,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             try ConversationStore.save(remaining)
             history = remaining
             deletedSessionIDs.formUnion(ids)
+            historyRevision += 1
             historyPending = false
             historyError = false
         } catch { historyError = true }
@@ -523,6 +549,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         } else {
             history.insert(SavedConversation(id: id, startedAt: sessionStartedAt, lines: [caption]), at: 0)
         }
+        historyRevision += 1
         historyPending = true
         saveHistoryIfUnlocked()
     }
@@ -537,11 +564,24 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                     .sorted { $0.startedAt > $1.startedAt }
                 historyLoaded = true
             }
-            if historyPending {
-                try ConversationStore.save(history)
-                historyPending = false
+            guard historyPending, !historyWriteInFlight else { return }
+            historyWriteInFlight = true
+            let revision = historyRevision
+            ConversationStore.saveAsync(history) { [weak self] success in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.historyWriteInFlight = false
+                    if revision == self.historyRevision {
+                        if success { self.historyPending = false }
+                        self.historyError = !success
+                    } else if success {
+                        self.saveHistoryIfUnlocked()
+                    } else if self.historyPending {
+                        self.historyError = true
+                    }
+                    self.releaseBackgroundTimeIfIdle()
+                }
             }
-            historyError = false
         } catch { historyError = true }
     }
 
@@ -567,6 +607,12 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         let current = backgroundTask
         backgroundTask = .invalid
         if current != .invalid { UIApplication.shared.endBackgroundTask(current) }
+    }
+
+    private func releaseBackgroundTimeIfIdle() {
+        if !running && !preparing && !decoding && !historyWriteInFlight {
+            releaseBackgroundTime()
+        }
     }
 
     private func backgroundTimeExpired() {
@@ -809,8 +855,12 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             assembler = PhraseAssembler()
             runID = ""
         }
-        if !decoding || !flush { releaseBackgroundTime() }
-        if flush { saveHistoryIfUnlocked() }
+        if flush {
+            saveHistoryIfUnlocked()
+            releaseBackgroundTimeIfIdle()
+        } else {
+            releaseBackgroundTime()
+        }
         status = "已停止"
     }
 
@@ -820,55 +870,78 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     private func queue(_ job: PhraseJob) {
-        pending.removeAll { !$0.final && ($0.id == job.id || !job.final) }
-        pending.append(job)
-        if pending.count > 6 { pending.removeFirst(pending.count - 6) }
+        if !pending.enqueue(job) {
+            status = "目前处理较慢，请稍停一下"
+        }
         guard !decoding else { return }
         decoding = true
         Task { await decodeQueue() }
     }
 
+    private func publishCaption(_ caption: Caption, session: String) {
+        remember(caption, session: session)
+        if let index = captions.firstIndex(where: { $0.id == caption.id }) {
+            captions[index] = caption
+        } else {
+            captions.append(caption)
+            captions.sort { $0.id < $1.id }
+        }
+        if captions.count > 80 { captions.removeFirst(captions.count - 80) }
+        if link.isReachable {
+            link.sendMessage(["session": session, "segment": caption.id, "source": caption.source,
+                              "original": caption.original, "translated": caption.translated,
+                              "final": caption.final], replyHandler: nil, errorHandler: nil)
+        }
+    }
+
     private func decodeQueue() async {
         defer {
             decoding = false
-            if !running { releaseBackgroundTime() }
+            releaseBackgroundTimeIfIdle()
         }
-        while !pending.isEmpty {
-            let job = pending.removeFirst()
+        while let job = pending.popNext() {
             let current = runID
             do {
                 guard let model else { return }
-                let opts = DecodingOptions(temperatureFallbackCount: 1, sampleLength: 128, detectLanguage: true,
+                let opts = DecodingOptions(temperatureFallbackCount: job.final ? 1 : 0,
+                                           sampleLength: 128, detectLanguage: true,
                                            skipSpecialTokens: true, withoutTimestamps: true)
                 let result: [TranscriptionResult] = try await model.transcribe(audioArray: job.samples, decodeOptions: opts)
-                guard current == runID, let first = result.first else { continue }
+                guard current == runID else { continue }
+                if !job.final && pending.hasFinal(for: job.id) { continue }
+
                 let text = result.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
                 let containsHan = text.unicodeScalars.contains { (0x3400...0x9fff).contains($0.value) }
-                let source = containsHan || first.language == "zh" ? "zh" : first.language == "vi" ? "vi" : ""
+                let source = containsHan || result.first?.language == "zh" ? "zh" : result.first?.language == "vi" ? "vi" : ""
+                let previous = captions.first(where: { $0.id == job.id })
+
                 guard !text.isEmpty, let translator = source == "zh" ? zhToVi : source == "vi" ? viToZh : nil else {
-                    if job.final, let idx = captions.firstIndex(where: { $0.id == job.id }), !captions[idx].final {
-                        let old = captions[idx]
-                        captions[idx] = Caption(id: old.id, source: old.source, original: old.original, translated: old.translated, final: true)
+                    if job.final, let previous, !previous.final {
+                        // Don't silently lose a visible draft when the final pass recognizes nothing.
+                        publishCaption(Caption(id: previous.id, source: previous.source, original: previous.original,
+                                               translated: previous.translated, final: true), session: current)
                     }
                     continue
                 }
-                let translated: String = try await withCheckedThrowingContinuation { (c: CheckedContinuation<String, Error>) in
-                    translator.translate(text) { output, error in
-                        if let output { c.resume(returning: output) }
-                        else { c.resume(throwing: error ?? LocalError.message("未生成译文")) }
+
+                let original = CaptionScript.normalize(text, language: source)
+                let translation: String
+                if let previous, source == previous.source, original == previous.original {
+                    if !job.final || previous.final { continue }
+                    translation = previous.translated
+                } else {
+                    translation = try await withCheckedThrowingContinuation { (c: CheckedContinuation<String, Error>) in
+                        translator.translate(original) { output, error in
+                            if let output { c.resume(returning: output) }
+                            else { c.resume(throwing: error ?? LocalError.message("未生成译文")) }
+                        }
                     }
                 }
                 guard current == runID else { continue }
-                let caption = Caption(id: job.id, source: source, original: text, translated: translated, final: job.final)
-                    .withSimplifiedChinese()
-                remember(caption, session: current)
-                if let i = captions.firstIndex(where: { $0.id == job.id }) { captions[i] = caption }
-                else { captions.append(caption) }
-                if captions.count > 80 { captions.removeFirst(captions.count - 80) }
-                if link.isReachable {
-                    link.sendMessage(["session": current, "segment": job.id, "source": source, "original": caption.original,
-                                      "translated": caption.translated, "final": job.final], replyHandler: nil, errorHandler: nil)
-                }
+                if !job.final && pending.hasFinal(for: job.id) { continue }
+                let caption = Caption(id: job.id, source: source, original: original,
+                                      translated: translation, final: job.final).withSimplifiedChinese()
+                publishCaption(caption, session: current)
             } catch {
                 if current == runID && running { status = "刚才没听清，仍在收音…" }
             }
@@ -905,7 +978,7 @@ struct InterpreterApp: App {
                     Label("同传中", systemImage: "waveform")
                         .font(.caption2.weight(.medium))
                     if !redactionReasons.contains(.privacy),
-                       let caption = model.lastFinalCaption ?? model.captions.last {
+                       let caption = model.lastFinalCaption ?? model.liveWatchCaption {
                         Text(caption.translated)
                             .font(.headline.weight(.semibold))
                             .lineLimit(5)
@@ -922,7 +995,7 @@ struct InterpreterApp: App {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 8) {
                             if !model.running { watchStatus }
-                            if model.captions.isEmpty {
+                            if model.captions.isEmpty && (!model.running || model.liveWatchCaption == nil) {
                                 Text(model.running ? "正在听…" : "中越同传").font(.headline)
                             }
                             if !model.running {
@@ -937,8 +1010,8 @@ struct InterpreterApp: App {
                                 .foregroundStyle(.secondary)
                                 .disabled(model.starting)
                             }
-                            ForEach(model.captions) { caption in
-                                watchCaption(caption, latest: caption.id == model.captions.last?.id)
+                            ForEach(watchVisibleHistory) { caption in
+                                watchCaption(caption, latest: !model.running && caption.id == model.captions.last?.id)
                                     .id(caption.id)
                             }
                         }
@@ -953,11 +1026,20 @@ struct InterpreterApp: App {
                         revealWatchControls()
                     })
                     .accessibilityAction(named: Text("显示同传控件")) { revealWatchControls() }
-                    .onChange(of: model.captions.last?.id, initial: true) { previous, newest in
+                    .onChange(of: watchVisibleHistory.last?.id, initial: true) { previous, newest in
                         if newest == nil || watchCaptionPosition == nil || watchCaptionPosition == previous ||
-                            !model.captions.contains(where: { $0.id == watchCaptionPosition }) {
+                            !watchVisibleHistory.contains(where: { $0.id == watchCaptionPosition }) {
                             watchCaptionPosition = newest
                         }
+                    }
+
+                    if model.running, let latest = model.liveWatchCaption {
+                        // Live translation does not depend on scroll position or a lazy row being realized.
+                        watchCaption(latest, latest: true, pinned: true)
+                            .padding(.horizontal, 6)
+                            .padding(.bottom, 2)
+                            .onTapGesture { if watchControlsHidden { revealWatchControls() } }
+                            .accessibilityAction(named: Text("显示同传控件")) { revealWatchControls() }
                     }
 
                     if !model.running {
@@ -1138,9 +1220,14 @@ struct InterpreterApp: App {
         watchControlsRevealHintSeen = true
     }
 
+    private var watchVisibleHistory: [Caption] {
+        guard model.running, let live = model.liveWatchCaption else { return model.captions }
+        return model.captions.filter { $0.id != live.id }
+    }
+
     private var watchSessionHeader: some View {
         HStack(alignment: .top, spacing: 4) {
-            if let selected = watchCaptionPosition, let latest = model.captions.last, selected != latest.id {
+            if let selected = watchCaptionPosition, let latest = watchVisibleHistory.last, selected != latest.id {
                 Button {
                     watchCaptionPosition = latest.id
                 } label: {
@@ -1168,16 +1255,16 @@ struct InterpreterApp: App {
         .padding(.horizontal, 6)
     }
 
-    private func watchCaption(_ caption: Caption, latest: Bool) -> some View {
+    private func watchCaption(_ caption: Caption, latest: Bool, pinned: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(caption.original)
                 .font(.caption2)
                 .foregroundStyle(latest ? model.watchCaptionTheme.sourceText : Color.secondary)
-                .lineLimit(latest ? 3 : 2)
+                .lineLimit(pinned ? 2 : latest ? 3 : 2)
             Text(caption.translated)
                 .font(latest ? .title3.weight(.semibold) : .footnote.weight(.medium))
                 .foregroundStyle(latest ? model.watchCaptionTheme.mainText : Color.secondary)
-                .lineLimit(latest ? 5 : 3)
+                .lineLimit(pinned ? 4 : latest ? 5 : 3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 5)
@@ -1227,11 +1314,21 @@ struct WatchVoiceSettings: View {
                     }
                 }
 
+                Section("音高") {
+                    ForEach(WatchSpeechPitch.allCases) { pitch in
+                        choiceRow(pitch.label, selected: model.watchVoicePitch == pitch) {
+                            model.chooseWatchSpeechPitch(pitch)
+                        }
+                    }
+                }
+
                 ForEach(WatchSpeechLanguage.allCases) { language in
                     Section(language.title) {
                         let voices = model.watchVoiceOptions(language)
                         let saved = model.watchVoiceChoices[language.rawValue] ?? ""
                         let selected = voices.contains { $0.identifier == saved } ? saved : ""
+                        Text("当前：" + model.watchVoiceName(language))
+                            .font(.caption2).foregroundStyle(.secondary)
                         Button {
                             model.previewWatchVoice(language)
                         } label: {
@@ -1239,13 +1336,15 @@ struct WatchVoiceSettings: View {
                         }
                         choiceRow("自动选择", selected: selected.isEmpty) {
                             model.chooseWatchVoice("", language: language)
+                            model.previewWatchVoice(language)
                         }
-                        if voices.isEmpty {
-                            Text("没有额外音色可选。").font(.caption2)
+                        if voices.count < 2 {
+                            Text("可选音色少，可在上面调音高和语速。").font(.caption2)
                         }
                         ForEach(voices, id: \.identifier) { voice in
                             choiceRow(voice.name + (voice.quality.rawValue > 1 ? " · 高音质" : ""), selected: selected == voice.identifier) {
                                 model.chooseWatchVoice(voice.identifier, language: language)
+                                model.previewWatchVoice(language)
                             }
                         }
                     }
@@ -1287,13 +1386,15 @@ extension Interpreter: AVSpeechSynthesizerDelegate {
 #endif
 
 #if os(iOS)
-struct SavedConversation: Identifiable, Codable {
+struct SavedConversation: Identifiable, Codable, Sendable {
     let id: String
     let startedAt: Date
     var lines: [Caption]
 }
 
 enum ConversationStore {
+    private static let writer = DispatchQueue(label: "zhvi.local-history", qos: .utility)
+
     private static func location() throws -> URL {
         var directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                      appropriateFor: nil, create: true)
@@ -1306,14 +1407,28 @@ enum ConversationStore {
     }
 
     static func load() throws -> [SavedConversation] {
-        let url = try location()
-        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-        return try JSONDecoder().decode([SavedConversation].self, from: Data(contentsOf: url)).map {
-            SavedConversation(id: $0.id, startedAt: $0.startedAt, lines: $0.lines.map { $0.withSimplifiedChinese() })
+        try writer.sync {
+            let url = try location()
+            guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+            return try JSONDecoder().decode([SavedConversation].self, from: Data(contentsOf: url)).map {
+                SavedConversation(id: $0.id, startedAt: $0.startedAt, lines: $0.lines.map { $0.withSimplifiedChinese() })
+            }
         }
     }
 
     static func save(_ history: [SavedConversation]) throws {
+        // A delete follows all already queued writes, so an older snapshot cannot recreate deleted records.
+        try writer.sync { try writeSnapshot(history) }
+    }
+
+    static func saveAsync(_ history: [SavedConversation], completion: @escaping @Sendable (Bool) -> Void) {
+        writer.async {
+            do { try writeSnapshot(history); completion(true) }
+            catch { completion(false) }
+        }
+    }
+
+    private static func writeSnapshot(_ history: [SavedConversation]) throws {
         let data = try JSONEncoder().encode(history)
         try data.write(to: location(), options: [.atomic, .completeFileProtection])
     }

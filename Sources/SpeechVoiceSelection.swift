@@ -37,3 +37,22 @@ enum WatchSpeechRate: String, CaseIterable, Identifiable {
         }
     }
 }
+
+enum WatchSpeechPitch: String, CaseIterable, Identifiable {
+    case lower, original, higher
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .lower: return "偏低"
+        case .original: return "原声"
+        case .higher: return "偏高"
+        }
+    }
+    var multiplier: Float {
+        switch self {
+        case .lower: return 0.88
+        case .original: return 1
+        case .higher: return 1.12
+        }
+    }
+}

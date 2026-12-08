@@ -58,6 +58,40 @@ struct PhraseAssembler {
         return job
     }
 }
+
+struct PhraseWorkQueue {
+    private var finals: [PhraseJob] = []
+    private var liveDraft: PhraseJob?
+    private var latestFinalID = -1
+    private let finalLimit = 16
+
+    mutating func enqueue(_ job: PhraseJob) -> Bool {
+        if job.final {
+            if let draft = liveDraft, draft.id <= job.id { liveDraft = nil }
+            latestFinalID = max(latestFinalID, job.id)
+            guard finals.count < finalLimit else { return false }
+            finals.append(job)
+        } else if job.id > latestFinalID {
+            liveDraft = job
+        }
+        return true
+    }
+
+    func hasFinal(for id: Int) -> Bool { finals.contains { $0.id == id } }
+
+    mutating func popNext() -> PhraseJob? {
+        if !finals.isEmpty { return finals.removeFirst() }
+        let draft = liveDraft
+        liveDraft = nil
+        return draft
+    }
+
+    mutating func removeAll() {
+        finals.removeAll(keepingCapacity: true)
+        liveDraft = nil
+        latestFinalID = -1
+    }
+}
 #endif
 
 

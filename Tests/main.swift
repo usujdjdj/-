@@ -68,3 +68,13 @@ expect(warm.drain(with: Data([100])) == (0..<4).map { Data([UInt8($0)]) }, "Firs
 warm.discard()
 expect(warm.count == 0, "Discard removes startup audio")
 print("Quiet speech and startup buffering checks passed")
+
+var speechWork = PhraseWorkQueue()
+expect(speechWork.enqueue(PhraseJob(id: 0, samples: [0.1], final: false)), "Accept initial draft")
+expect(speechWork.enqueue(PhraseJob(id: 0, samples: [0.2], final: true)), "Accept final")
+expect(speechWork.enqueue(PhraseJob(id: 1, samples: [0.3], final: false)), "Accept next draft")
+expect(speechWork.enqueue(PhraseJob(id: 1, samples: [0.4], final: false)), "Coalesce same phrase draft")
+expect(speechWork.popNext()?.final == true, "Final work must run before drafts")
+expect(speechWork.popNext()?.samples == [0.4], "Only the latest draft may be transcribed")
+expect(speechWork.popNext() == nil, "No stale drafts can pile up")
+expect(WatchSpeechPitch.lower.multiplier < 1 && WatchSpeechPitch.higher.multiplier > 1, "Pitch options must differ audibly")
