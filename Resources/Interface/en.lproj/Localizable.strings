@@ -13,9 +13,8 @@
 "中文 ↔ Tiếng Việt" = "Chinese ↔ Vietnamese";
 "中文包" = "Chinese pack";
 "中文语音不可用" = "Chinese voice unavailable";
-"中越同传" = "Chinese–Vietnamese Interpreter";
 "从手表开始一场同传。生成的定稿字幕会自动保存在这里。" = "Start interpreting on your watch. Final captions will be saved here automatically.";
-"从表盘或智能叠放打开中越同传。" = "Open the interpreter from the watch face or Smart Stack.";
+"从表盘或智能叠放打开 UniVoice。" = "Open UniVoice from the watch face or Smart Stack.";
 "偏低" = "Lower";
 "偏高" = "Higher";
 "关闭播报后，手表仍会显示译文。" = "The watch still shows translations when playback is off.";
@@ -40,7 +39,7 @@
 "回到最新" = "Back to latest";
 "回到最新字幕" = "Back to latest captions";
 "在手表「设置 → 显示与亮度 → 常亮」开启此功能。支持常亮的手表放下手腕后也可看低亮字幕。" = "Enable Always On in Settings → Display & Brightness on the watch. Supported watches show dimmed captions when you lower your wrist.";
-"在手表「设置 → 显示与亮度 → 常亮」开启此功能，并允许「中越同传」显示。支持常亮的手表放下手腕后仍可看低亮字幕。" = "On your watch, open Settings → Display & Brightness → Always On and allow the interpreter to appear. Supported watches show dimmed captions when you lower your wrist.";
+"在手表「设置 → 显示与亮度 → 常亮」开启此功能，并允许「UniVoice」显示。支持常亮的手表放下手腕后仍可看低亮字幕。" = "On your watch, open Settings → Display & Brightness → Always On and allow UniVoice to appear. Supported watches show dimmed captions when you lower your wrist.";
 "在手表「设置 → 通用 → 返回时钟」选择较长时间。没有常亮功能的手表仍会按系统设定熄屏。" = "On the watch, select a longer time in Settings → General → Return to Clock. Watches without Always On still turn off their screens as configured.";
 "在手表上开始同传" = "Start interpreting on your watch";
 "在手表点「开始同传」。说话时保持这个页面打开，就能在这里看双语字幕。" = "Tap Start Interpreting on the watch. Keep this page open as you speak to see bilingual captions.";
@@ -74,7 +73,7 @@
 "手表设置" = "Watch settings";
 "手表音频已中断，请在手表重新开始" = "Watch audio was interrupted. Start again on the watch.";
 "手表麦克风不可用" = "The watch microphone is unavailable";
-"打开中越同传" = "Open Interpreter";
+"打开 UniVoice" = "Open UniVoice";
 "抬腕与常亮" = "Wrist raise and Always On";
 "抬腕查看字幕" = "Raise your wrist to see captions";
 "抬腕返回" = "Return when you raise your wrist";
@@ -157,7 +156,7 @@
 "语音识别、翻译引擎" = "Speech recognition and translation engines";
 "请先在 iPhone 准备离线模型" = "Set up offline models on your iPhone first";
 "请在设置中允许麦克风" = "Allow microphone access in Settings";
-"请将手表靠近 iPhone，并在配对的手表上打开「中越同传」。" = "Bring the watch close to iPhone and open the interpreter on the paired watch.";
+"请将手表靠近 iPhone，并在配对的手表上打开「UniVoice」。" = "Bring the watch close to iPhone and open UniVoice on the paired watch.";
 "请解锁 iPhone 并检查可用空间。" = "Unlock iPhone and check available storage.";
 "请让 iPhone 靠近手表，并打开手机端。" = "Bring iPhone close to the watch and open the iPhone app.";
 "请说中文或越南语。" = "Speak Chinese or Vietnamese.";

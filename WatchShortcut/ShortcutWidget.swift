@@ -22,10 +22,10 @@ struct InterpreterShortcutView: View {
         Group {
             switch family {
             case .accessoryInline:
-                Label("中越同传", systemImage: "waveform")
+                Label("UniVoice", systemImage: "waveform")
             case .accessoryRectangular:
                 VStack(alignment: .leading, spacing: 3) {
-                    Label("中越同传", systemImage: "waveform")
+                    Label("UniVoice", systemImage: "waveform")
                         .font(.headline.weight(.semibold))
                         .widgetAccentable()
                     Text("中文 ↔ Tiếng Việt")
@@ -35,7 +35,7 @@ struct InterpreterShortcutView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .accessibilityElement(children: .combine)
-                .accessibilityHint("打开中越同传")
+                .accessibilityHint("打开 UniVoice")
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             default:
                 ZStack {
@@ -44,7 +44,7 @@ struct InterpreterShortcutView: View {
                         .font(.system(size: 20, weight: .semibold))
                         .widgetAccentable()
                 }
-                .accessibilityLabel("打开中越同传")
+                .accessibilityLabel("打开 UniVoice")
             }
         }
         .containerBackground(.clear, for: .widget)
@@ -57,8 +57,8 @@ struct InterpreterShortcutWidget: Widget {
         StaticConfiguration(kind: "dev.zhvi.watch-shortcut", provider: InterpreterShortcutProvider()) { _ in
             InterpreterShortcutView()
         }
-        .configurationDisplayName(Text("中越同传"))
-        .description(Text("从表盘或智能叠放打开中越同传。"))
+        .configurationDisplayName(Text("UniVoice"))
+        .description(Text("从表盘或智能叠放打开 UniVoice。"))
         .supportedFamilies([.accessoryCircular, .accessoryInline, .accessoryRectangular])
     }
 }

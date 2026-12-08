@@ -229,7 +229,7 @@ struct PhoneInterpreterView: View {
             PhoneStateCard(icon: "waveform", title: "正在听", message: "对着手表说中文或越南语。字幕会显示在这里。")
         } else if !model.reachable {
             PhoneStateCard(icon: "applewatch", title: "连接你的 Apple Watch",
-                           message: "请将手表靠近 iPhone，并在配对的手表上打开「中越同传」。")
+                           message: "请将手表靠近 iPhone，并在配对的手表上打开「UniVoice」。")
         } else {
             PhoneStateCard(icon: "mic", title: "在手表上开始同传",
                            message: "在手表点「开始同传」。说话时保持这个页面打开，就能在这里看双语字幕。") {

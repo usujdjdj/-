@@ -107,7 +107,7 @@ struct WatchInterpreterView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 7) {
                 InterpreterBrandMark(size: 28)
-                Text("中越同传")
+                Text("UniVoice")
                     .font(.headline.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
             }

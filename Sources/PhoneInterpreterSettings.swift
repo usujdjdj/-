@@ -118,7 +118,7 @@ struct PhoneInterpreterSettings: View {
     private var watchDisplay: some View {
         List {
             Section("常亮显示") {
-                Text("在手表「设置 → 显示与亮度 → 常亮」开启此功能，并允许「中越同传」显示。支持常亮的手表放下手腕后仍可看低亮字幕。")
+                Text("在手表「设置 → 显示与亮度 → 常亮」开启此功能，并允许「UniVoice」显示。支持常亮的手表放下手腕后仍可看低亮字幕。")
             }
             Section("抬腕返回") {
                 Text("在手表「设置 → 通用 → 返回时钟」选择较长时间。没有常亮功能的手表仍会按系统设定熄屏。")

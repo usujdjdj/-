@@ -13,9 +13,8 @@
 "中文 ↔ Tiếng Việt" = "Tiếng Trung ↔ Tiếng Việt";
 "中文包" = "Gói tiếng Trung";
 "中文语音不可用" = "Giọng tiếng Trung không khả dụng";
-"中越同传" = "Phiên dịch Trung–Việt";
 "从手表开始一场同传。生成的定稿字幕会自动保存在这里。" = "Bắt đầu phiên dịch trên đồng hồ. Phụ đề đã hoàn tất sẽ tự động lưu tại đây.";
-"从表盘或智能叠放打开中越同传。" = "Mở phiên dịch từ mặt đồng hồ hoặc Ngăn xếp thông minh.";
+"从表盘或智能叠放打开 UniVoice。" = "Mở UniVoice từ mặt đồng hồ hoặc Ngăn xếp thông minh.";
 "偏低" = "Thấp hơn";
 "偏高" = "Cao hơn";
 "关闭播报后，手表仍会显示译文。" = "Đồng hồ vẫn hiển thị bản dịch khi tắt đọc.";
@@ -40,7 +39,7 @@
 "回到最新" = "Về phụ đề mới nhất";
 "回到最新字幕" = "Về phụ đề mới nhất";
 "在手表「设置 → 显示与亮度 → 常亮」开启此功能。支持常亮的手表放下手腕后也可看低亮字幕。" = "Bật Luôn bật trong Cài đặt → Màn hình & Độ sáng trên đồng hồ. Đồng hồ hỗ trợ tính năng này vẫn hiện phụ đề mờ khi hạ cổ tay.";
-"在手表「设置 → 显示与亮度 → 常亮」开启此功能，并允许「中越同传」显示。支持常亮的手表放下手腕后仍可看低亮字幕。" = "Trên đồng hồ, mở Cài đặt → Màn hình & Độ sáng → Luôn bật và cho phép ứng dụng hiển thị. Đồng hồ hỗ trợ tính năng này vẫn hiện phụ đề mờ khi hạ cổ tay.";
+"在手表「设置 → 显示与亮度 → 常亮」开启此功能，并允许「UniVoice」显示。支持常亮的手表放下手腕后仍可看低亮字幕。" = "Trên đồng hồ, mở Cài đặt → Màn hình & Độ sáng → Luôn bật và cho phép UniVoice hiển thị. Đồng hồ hỗ trợ tính năng này vẫn hiện phụ đề mờ khi hạ cổ tay.";
 "在手表「设置 → 通用 → 返回时钟」选择较长时间。没有常亮功能的手表仍会按系统设定熄屏。" = "Trên đồng hồ, chọn thời gian dài hơn trong Cài đặt → Cài đặt chung → Trở về đồng hồ. Mẫu không hỗ trợ Luôn bật vẫn tắt màn hình theo cài đặt hệ thống.";
 "在手表上开始同传" = "Bắt đầu phiên dịch trên đồng hồ";
 "在手表点「开始同传」。说话时保持这个页面打开，就能在这里看双语字幕。" = "Chạm Bắt đầu phiên dịch trên đồng hồ. Giữ trang này mở khi nói để xem phụ đề song ngữ.";
@@ -74,7 +73,7 @@
 "手表设置" = "Cài đặt đồng hồ";
 "手表音频已中断，请在手表重新开始" = "Âm thanh đồng hồ bị gián đoạn. Hãy bắt đầu lại trên đồng hồ.";
 "手表麦克风不可用" = "Micrô đồng hồ không khả dụng";
-"打开中越同传" = "Mở phiên dịch";
+"打开 UniVoice" = "Mở UniVoice";
 "抬腕与常亮" = "Nâng cổ tay và Luôn bật";
 "抬腕查看字幕" = "Nâng cổ tay để xem phụ đề";
 "抬腕返回" = "Quay lại khi nâng cổ tay";
@@ -157,7 +156,7 @@
 "语音识别、翻译引擎" = "Nhận dạng giọng nói và bộ máy dịch";
 "请先在 iPhone 准备离线模型" = "Hãy chuẩn bị mô hình ngoại tuyến trên iPhone trước";
 "请在设置中允许麦克风" = "Cho phép dùng micrô trong Cài đặt";
-"请将手表靠近 iPhone，并在配对的手表上打开「中越同传」。" = "Đưa đồng hồ lại gần iPhone và mở ứng dụng phiên dịch trên đồng hồ đã ghép đôi.";
+"请将手表靠近 iPhone，并在配对的手表上打开「UniVoice」。" = "Đưa đồng hồ lại gần iPhone và mở UniVoice trên đồng hồ đã ghép đôi.";
 "请解锁 iPhone 并检查可用空间。" = "Mở khóa iPhone và kiểm tra dung lượng còn trống.";
 "请让 iPhone 靠近手表，并打开手机端。" = "Đưa iPhone lại gần đồng hồ và mở ứng dụng trên iPhone.";
 "请说中文或越南语。" = "Hãy nói tiếng Trung hoặc tiếng Việt.";

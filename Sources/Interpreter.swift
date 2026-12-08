@@ -480,7 +480,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             try audio.setCategory(.playback, mode: .default)
             try audio.setActive(true)
             speech.delegate = self
-            let sample = language == .mandarin ? "你好，欢迎使用中越同传。" : "Xin chào. Rất vui được gặp bạn."
+            let sample = language == .mandarin ? "你好，很高兴认识你。" : "Xin chào. Rất vui được gặp bạn."
             let utterance = makeWatchUtterance(sample, voice: voice)
             previewUtteranceID = ObjectIdentifier(utterance)
             speechPreviewStatus = interfaceFormat("试听：%@", voice.name)

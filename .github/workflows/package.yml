@@ -52,10 +52,11 @@ jobs:
           for key in CFBundleShortVersionString CFBundleVersion; do
             test "$(/usr/libexec/PlistBuddy -c "Print :$key" "$shortcut_plist")" = "$(/usr/libexec/PlistBuddy -c "Print :$key" "$watch_plist")"
           done
-          for locale in zh-Hans en vi ko ru; do
-            for bundle in Payload/Interpreter.app Payload/Interpreter.app/Watch/InterpreterWatch.app Payload/Interpreter.app/Watch/InterpreterWatch.app/PlugIns/InterpreterWatchShortcut.appex; do
+          for bundle in Payload/Interpreter.app Payload/Interpreter.app/Watch/InterpreterWatch.app Payload/Interpreter.app/Watch/InterpreterWatch.app/PlugIns/InterpreterWatchShortcut.appex; do
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "staging/$bundle/Info.plist")" = UniVoice
+            for locale in zh-Hans en vi ko ru; do
               test -s "staging/$bundle/$locale.lproj/Localizable.strings"
-              test -s "staging/$bundle/$locale.lproj/InfoPlist.strings"
+              test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "staging/$bundle/$locale.lproj/InfoPlist.strings")" = UniVoice
             done
           done
           cd staging

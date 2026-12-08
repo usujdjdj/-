@@ -24,7 +24,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         PRODUCT_BUNDLE_IDENTIFIER: com.prototype.zhvi
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: 中越同传
+        INFOPLIST_KEY_CFBundleDisplayName: UniVoice
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: 使用 iPhone 本机识别手表传来的语音，不会将语音上传。
         TARGETED_DEVICE_FAMILY: '1'
@@ -56,7 +56,7 @@ targets:
         CFBundleDevelopmentRegion: '$(DEVELOPMENT_LANGUAGE)'
         CFBundleShortVersionString: '$(MARKETING_VERSION)'
         CFBundleVersion: '$(CURRENT_PROJECT_VERSION)'
-        CFBundleDisplayName: 中越同传
+        CFBundleDisplayName: UniVoice
         WKApplication: true
         WKCompanionAppBundleIdentifier: com.prototype.zhvi
         WKSupportsAlwaysOnDisplay: true
@@ -79,7 +79,7 @@ targets:
     info:
       path: WatchShortcut/Info.plist
       properties:
-        CFBundleDisplayName: 中越同传
+        CFBundleDisplayName: UniVoice
         CFBundleShortVersionString: '$(MARKETING_VERSION)'
         CFBundleVersion: '$(CURRENT_PROJECT_VERSION)'
         NSExtension:
