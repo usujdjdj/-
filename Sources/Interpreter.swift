@@ -129,7 +129,6 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     #if os(watchOS)
     private var engine: AVAudioEngine?
-    private var speechOutput: WatchSpeechOutput?
     private var connectionGrace: Task<Void, Never>?
     private let speech = AVSpeechSynthesizer()
     private let playbackGate = WatchPlaybackGate()
@@ -249,11 +248,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             do {
                 sender = try startMicrophone(id: id, voiceProcessing: true)
             } catch {
-                do {
-                    sender = try startMicrophone(id: id, voiceProcessing: false)
-                } catch {
-                    sender = try startMicrophone(id: id, voiceProcessing: false, renderPlayback: false)
-                }
+                sender = try startMicrophone(id: id, voiceProcessing: false)
             }
             status = "已收音，正在连接手机…"
             try await beginOnPhone(id)
@@ -275,7 +270,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
     }
 
-    private func startMicrophone(id: String, voiceProcessing: Bool, renderPlayback: Bool = true) throws -> PacketSender {
+    private func startMicrophone(id: String, voiceProcessing: Bool) throws -> PacketSender {
         let engine = AVAudioEngine()
         let input = engine.inputNode
         if voiceProcessing { try input.setVoiceProcessingEnabled(true) }
@@ -288,7 +283,6 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
         let sender = PacketSender(session: link, id: id, converter: converter, target: target,
                                   voiceProcessing: input.isVoiceProcessingEnabled)
-        let output = renderPlayback ? WatchSpeechOutput(engine: engine) : nil
         let gate = playbackGate
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             sender.accept(buffer, gate: gate)
@@ -296,7 +290,6 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         do {
             try engine.start()
             self.engine = engine
-            speechOutput = output
             latencyLog.notice("run=\(id, privacy: .public) watch_voice_processing=\(input.isVoiceProcessingEnabled)")
             return sender
         } catch {
@@ -360,8 +353,6 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         queuedSpeech.removeAll()
         if let segment = activeSpeechTiming?.segment { sendPlaybackEvent(segment: segment, began: false) }
         activeSpeechTiming = nil
-        speechOutput?.stop()
-        speechOutput = nil
         speech.stopSpeaking(at: .immediate)
         playbackGate.reset()
         if let engine { engine.inputNode.removeTap(onBus: 0); engine.stop() }
@@ -392,7 +383,6 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             if let segment = activeSpeechTiming?.segment { sendPlaybackEvent(segment: segment, began: false) }
             activeSpeechTiming = nil
             if wasSpeaking {
-                speechOutput?.stop()
                 speech.stopSpeaking(at: .immediate)
                 playbackGate.finishPlayback()
                 if running { status = "同传中" }
@@ -581,32 +571,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                     self.queuedSpeech = [utterance]
                     self.activeSpeechTiming = (utterance, next.id, next.finalAt, next.queuedAt)
                     self.status = "正在播报"
-                    if let output = self.speechOutput {
-                        output.play(next.utterance) { [weak self] in
-                            self?.speechStarted(utterance, at: ProcessInfo.processInfo.systemUptime)
-                        } onFinish: { [weak self] played in
-                            guard let self, self.queuedSpeech.contains(utterance) else { return }
-                            if played {
-                                self.speechEnded(utterance)
-                            } else {
-                                // A failed PCM route should not add a startup wait
-                                // to each subsequent phrase in the same session.
-                                self.speechOutput = nil
-                                let direct = AVSpeechUtterance(string: next.utterance.speechString)
-                                direct.voice = next.utterance.voice
-                                direct.rate = next.utterance.rate
-                                direct.pitchMultiplier = next.utterance.pitchMultiplier
-                                direct.volume = next.utterance.volume
-                                direct.postUtteranceDelay = next.utterance.postUtteranceDelay
-                                let directID = ObjectIdentifier(direct)
-                                self.queuedSpeech = [directID]
-                                self.activeSpeechTiming = (directID, next.id, next.finalAt, next.queuedAt)
-                                self.speech.speak(direct)
-                            }
-                        }
-                    } else {
-                        self.speech.speak(next.utterance)
-                    }
+                    self.speech.speak(next.utterance)
                     return
                 }
                 do { try await Task.sleep(for: .milliseconds(25)) }

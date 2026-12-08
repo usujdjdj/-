@@ -56,13 +56,3 @@ enum WatchSpeechPitch: String, CaseIterable, Identifiable {
         }
     }
 }
-
-enum WatchSpeechGain {
-    static func amplify(_ sample: Float) -> Float {
-        guard sample.isFinite else { return 0 }
-        let scaled = abs(sample) * 1.5
-        let excess = max(0, scaled - 0.78)
-        let limited = min(scaled, 0.78) + 0.2 * (1 - 0.2 / (excess + 0.2))
-        return sample < 0 ? -limited : limited
-    }
-}

@@ -164,9 +164,4 @@ expect(!echo.matches("Xin chào, tôi khỏe", segment: 1, language: "vi", start
 echo.ended(segment: 0, at: 11)
 expect(!echo.matches("Xin chào, bạn khỏe không?", segment: 2, language: "vi", startedAt: 12, final: true),
        "A user can repeat the phrase once playback is over")
-expect(abs(WatchSpeechGain.amplify(0.2) - 0.3) < 0.001, "Boost quiet speech by 1.5 times")
-expect(WatchSpeechGain.amplify(1) < 1 && WatchSpeechGain.amplify(-1) > -1,
-       "Limit loud peaks without hard clipping")
-expect(WatchSpeechGain.amplify(0) == 0 && WatchSpeechGain.amplify(.nan) == 0,
-       "Silence and malformed samples are not amplified")
-print("Caption quality, playback echo, and speech gain checks passed")
+print("Caption quality and playback echo checks passed")
