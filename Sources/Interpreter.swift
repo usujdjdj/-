@@ -183,6 +183,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     @Published private(set) var lastFinalCaption: Caption?
     @Published private(set) var liveWatchCaption: Caption?
     @Published private(set) var conversationPartner = WatchSpeechLanguage.mandarin
+    private(set) var sessionPartner = WatchSpeechLanguage.mandarin
 
     func refreshPhoneConnection() {
         guard !running, !starting else { return }
@@ -344,6 +345,9 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             }
             guard startAttemptID == id else { throw CancellationError() }
             if result.ready {
+                // The start reply records the pair the phone actually pinned for this session.
+                // Preference updates can arrive ahead of this reply.
+                sessionPartner = WatchSpeechLanguage.vietnamesePartner(code: result.languagePartner) ?? .mandarin
                 if let phoneTime = result.phoneUptime, phoneTime.isFinite {
                     let halfRoundTrip = (result.receivedAt - sentAt) / 2
                     phoneClockOffset = sentAt + halfRoundTrip - phoneTime
@@ -385,7 +389,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private func applyWatchSettings(_ enabled: Bool, theme: String?, partner: String?, revision: Double) {
         guard revision.isFinite, revision >= watchSpeechRevision else { return }
         watchSpeechRevision = revision
-        if !running, let partner, let language = WatchSpeechLanguage(code: partner), language != .vietnamese {
+        if let language = WatchSpeechLanguage.vietnamesePartner(code: partner) {
             conversationPartner = language
         }
         if let theme, let choice = WatchCaptionTheme(rawValue: theme), choice != watchCaptionTheme {
@@ -642,7 +646,20 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     @Published private(set) var speechBackend = SpeechRecognitionChoice(
         rawValue: UserDefaults.standard.string(forKey: "speechBackend") ?? ""
     ) ?? .apple
-    @Published private(set) var speechBackendStatus = "苹果识别待检查"
+    private enum SpeechBackendStatus {
+        case message(String)
+        case split(apple: WatchSpeechLanguage, whisper: WatchSpeechLanguage)
+    }
+    @Published private var speechBackendState = SpeechBackendStatus.message("苹果识别待检查")
+
+    func speechBackendStatus(in language: InterfaceLanguage) -> String {
+        switch speechBackendState {
+        case .message(let key): return interfaceText(key, language: language)
+        case .split(let apple, let whisper):
+            return interfaceFormat("识别：%@用苹果，%@用 WhisperKit",
+                                   apple.title(in: language), whisper.title(in: language), language: language)
+        }
+    }
     @Published private(set) var appleSpeechNeedsPermission = false
     @Published private(set) var appleSpeechPermissionDenied = false
     private let recognition = LiveSpeechPipeline()
@@ -656,11 +673,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private var didCheckOnOpen = false
     private var modelIssue = "请先在 iPhone 准备离线模型"
     private var model: WhisperKit?
-    @Published private(set) var conversationPartner: WatchSpeechLanguage = {
-        guard let code = UserDefaults.standard.string(forKey: "conversationPartner"),
-              let language = WatchSpeechLanguage(code: code), language != .vietnamese else { return .mandarin }
-        return language
-    }()
+    @Published private(set) var conversationPartner =
+        WatchSpeechLanguage.vietnamesePartner(code: UserDefaults.standard.string(forKey: "conversationPartner")) ?? .mandarin
     private var sessionPartner = WatchSpeechLanguage.mandarin
     private var preparedTranslators: [String: Translator] = [:]
     private var sessionTranslators: [String: Translator] = [:]
@@ -817,21 +831,24 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private func refreshSpeechBackendStatus() {
         appleSpeechNeedsPermission = speechBackend == .apple && AppleOfflineSpeech.authorization == .notDetermined
         appleSpeechPermissionDenied = speechBackend == .apple && AppleOfflineSpeech.authorization == .denied
-        guard speechBackend == .apple else { speechBackendStatus = "识别：WhisperKit 离线"; return }
+        guard speechBackend == .apple else {
+            speechBackendState = .message("识别：WhisperKit 离线")
+            return
+        }
         guard AppleOfflineSpeech.authorization == .authorized else {
-            speechBackendStatus = appleSpeechNeedsPermission
+            speechBackendState = .message(appleSpeechNeedsPermission
                 ? "识别：苹果待授权，当前用 WhisperKit"
-                : "识别：苹果未授权，当前用 WhisperKit"
+                : "识别：苹果未授权，当前用 WhisperKit")
             return
         }
         let languages = [conversationPartner, WatchSpeechLanguage.vietnamese]
         let supported = languages.filter { recognition.canRecognize($0.code) }
         if supported.count == languages.count {
-            speechBackendStatus = "识别：苹果本机优先"
+            speechBackendState = .message("识别：苹果本机优先")
         } else if let apple = supported.first, let whisper = languages.first(where: { $0 != apple }) {
-            speechBackendStatus = interfaceFormat("识别：%@用苹果，%@用 WhisperKit", apple.title, whisper.title)
+            speechBackendState = .split(apple: apple, whisper: whisper)
         } else {
-            speechBackendStatus = "识别：苹果本机不可用，当前用 WhisperKit"
+            speechBackendState = .message("识别：苹果本机不可用，当前用 WhisperKit")
         }
     }
 
@@ -1105,6 +1122,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             if self.ready {
                 if !self.running || self.runID != id { self.beginSession(id) }
                 var response = self.watchSpeechPreference
+                response["languagePartner"] = self.sessionPartner.code
                 response["ready"] = true
                 response["phoneUptime"] = ProcessInfo.processInfo.systemUptime
                 replyHandler(response)
