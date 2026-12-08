@@ -259,12 +259,29 @@ struct StartupAudioBuffer {
 // Whisper can loop over the same token or short phrase after short/noisy audio.
 // Reject only long, consecutive runs: ordinary hesitations and scattered repeats are valid.
 enum TranscriptQuality {
+    static func isUsable(_ text: String) -> Bool {
+        text.unicodeScalars.contains { CharacterSet.alphanumerics.contains($0) } &&
+            !hasRepetitionLoop(text)
+    }
+
     static func hasRepetitionLoop(_ text: String) -> Bool {
         let lower = text.lowercased().precomposedStringWithCanonicalMapping
         let words = lower.split { character in
             !character.isLetter && !character.isNumber
         }
         if hasRun(words, limits: [8, 5, 4, 4]) { return true }
+
+        var symbols = [Unicode.Scalar]()
+        let folded = lower.folding(options: .widthInsensitive, locale: nil)
+        for scalar in folded.unicodeScalars {
+            if CharacterSet.punctuationCharacters.contains(scalar) || CharacterSet.symbols.contains(scalar) {
+                symbols.append(scalar)
+            } else if !CharacterSet.whitespacesAndNewlines.contains(scalar), !symbols.isEmpty {
+                if hasRun(symbols, limits: [8, 5, 4]) { return true }
+                symbols.removeAll(keepingCapacity: true)
+            }
+        }
+        if hasRun(symbols, limits: [8, 5, 4]) { return true }
 
         // Chinese typically has no spaces. Check each contiguous Han span separately
         // so Vietnamese words and natural repetitions across punctuation aren't joined.
@@ -294,6 +311,51 @@ enum TranscriptQuality {
             }
         }
         return false
+    }
+}
+
+// Only compare speech from the playback window with the specific utterance spoken there.
+struct SpeechPlaybackEchoFilter {
+    private struct Playback {
+        let segment: Int
+        let language: String
+        let text: String
+        let start: TimeInterval
+        var end: TimeInterval?
+    }
+
+    private var references: [Playback] = []
+
+    mutating func began(segment: Int, language: String, text: String, at time: TimeInterval) {
+        let spoken = Self.comparisonText(text)
+        guard spoken.count >= 2 else { return }
+        references.removeAll { $0.segment == segment }
+        if references.count >= 4 { references.removeFirst() }
+        references.append(Playback(segment: segment, language: language, text: spoken, start: time))
+    }
+
+    mutating func ended(segment: Int, at time: TimeInterval) {
+        if let index = references.lastIndex(where: { $0.segment == segment }) {
+            references[index].end = time
+        }
+    }
+
+    func matches(_ text: String, segment: Int, language: String, startedAt: TimeInterval, final: Bool) -> Bool {
+        let incoming = Self.comparisonText(text)
+        guard incoming.count >= 2 else { return false }
+        return references.contains { spoken in
+            guard segment > spoken.segment, language == spoken.language,
+                  startedAt >= spoken.start - 0.2,
+                  startedAt <= (spoken.end ?? spoken.start + 15) + 0.45 else { return false }
+            if incoming == spoken.text { return true }
+            return !final && incoming.count >= 3 && spoken.text.hasPrefix(incoming)
+        }
+    }
+
+    private static func comparisonText(_ text: String) -> String {
+        String(text.lowercased().precomposedStringWithCanonicalMapping.filter {
+            $0.isLetter || $0.isNumber
+        })
     }
 }
 

@@ -49,6 +49,10 @@ struct Caption: Identifiable, Codable, Hashable, Sendable {
     var version: Int? = nil
 
     var revision: CaptionRevision { CaptionRevision(number: version ?? 0, final: final) }
+    var hasUsableText: Bool {
+        TranscriptQuality.isUsable(original) &&
+            ((!final && translated.isEmpty) || TranscriptQuality.isUsable(translated))
+    }
 
     func withSimplifiedChinese() -> Caption {
         Caption(id: id, source: source,
@@ -125,6 +129,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     #if os(watchOS)
     private var engine: AVAudioEngine?
+    private var speechOutput: WatchSpeechOutput?
     private var connectionGrace: Task<Void, Never>?
     private let speech = AVSpeechSynthesizer()
     private let playbackGate = WatchPlaybackGate()
@@ -244,7 +249,11 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             do {
                 sender = try startMicrophone(id: id, voiceProcessing: true)
             } catch {
-                sender = try startMicrophone(id: id, voiceProcessing: false)
+                do {
+                    sender = try startMicrophone(id: id, voiceProcessing: false)
+                } catch {
+                    sender = try startMicrophone(id: id, voiceProcessing: false, renderPlayback: false)
+                }
             }
             status = "已收音，正在连接手机…"
             try await beginOnPhone(id)
@@ -266,7 +275,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
     }
 
-    private func startMicrophone(id: String, voiceProcessing: Bool) throws -> PacketSender {
+    private func startMicrophone(id: String, voiceProcessing: Bool, renderPlayback: Bool = true) throws -> PacketSender {
         let engine = AVAudioEngine()
         let input = engine.inputNode
         if voiceProcessing { try input.setVoiceProcessingEnabled(true) }
@@ -279,6 +288,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
         let sender = PacketSender(session: link, id: id, converter: converter, target: target,
                                   voiceProcessing: input.isVoiceProcessingEnabled)
+        let output = renderPlayback ? WatchSpeechOutput(engine: engine) : nil
         let gate = playbackGate
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             sender.accept(buffer, gate: gate)
@@ -286,6 +296,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         do {
             try engine.start()
             self.engine = engine
+            speechOutput = output
             latencyLog.notice("run=\(id, privacy: .public) watch_voice_processing=\(input.isVoiceProcessingEnabled)")
             return sender
         } catch {
@@ -347,7 +358,10 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         playbackTask = nil
         waitingSpeech.removeAll()
         queuedSpeech.removeAll()
+        if let segment = activeSpeechTiming?.segment { sendPlaybackEvent(segment: segment, began: false) }
         activeSpeechTiming = nil
+        speechOutput?.stop()
+        speechOutput = nil
         speech.stopSpeaking(at: .immediate)
         playbackGate.reset()
         if let engine { engine.inputNode.removeTap(onBus: 0); engine.stop() }
@@ -375,8 +389,10 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             playbackTask = nil
             waitingSpeech.removeAll()
             queuedSpeech.removeAll()
+            if let segment = activeSpeechTiming?.segment { sendPlaybackEvent(segment: segment, began: false) }
             activeSpeechTiming = nil
             if wasSpeaking {
+                speechOutput?.stop()
                 speech.stopSpeaking(at: .immediate)
                 playbackGate.finishPlayback()
                 if running { status = "同传中" }
@@ -415,6 +431,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         let caption = Caption(id: id, source: source, original: original, translated: translated,
                               final: message["final"] as? Bool ?? false, engine: engine,
                               version: message["version"] as? Int)
+        guard caption.hasUsableText else { return }
         let phoneFinalAt = message["finalAt"] as? Double
         let receivedAt = ProcessInfo.processInfo.systemUptime
         Task { @MainActor in
@@ -454,6 +471,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private func makeWatchUtterance(_ text: String, voice: AVSpeechSynthesisVoice) -> AVSpeechUtterance {
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = voice
+        utterance.volume = 1
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * watchVoiceRate.multiplier
         utterance.pitchMultiplier = watchVoicePitch.multiplier
         utterance.postUtteranceDelay = 0.12
@@ -559,9 +577,21 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                     self.playbackTask = nil
                     self.waitingSpeech.sort { $0.id < $1.id }
                     let next = self.waitingSpeech.removeFirst()
-                    self.queuedSpeech = [ObjectIdentifier(next.utterance)]
+                    let utterance = ObjectIdentifier(next.utterance)
+                    self.queuedSpeech = [utterance]
+                    self.activeSpeechTiming = (utterance, next.id, next.finalAt, next.queuedAt)
                     self.status = "正在播报"
-                    self.speech.speak(next.utterance)
+                    if let output = self.speechOutput {
+                        output.play(next.utterance) { [weak self] in
+                            self?.speechStarted(utterance, at: ProcessInfo.processInfo.systemUptime)
+                        } onFinish: { [weak self] played in
+                            guard let self, self.queuedSpeech.contains(utterance) else { return }
+                            if played { self.speechEnded(utterance) }
+                            else { self.speech.speak(next.utterance) }
+                        }
+                    } else {
+                        self.speech.speak(next.utterance)
+                    }
                     return
                 }
                 do { try await Task.sleep(for: .milliseconds(25)) }
@@ -572,6 +602,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     private func speechStarted(_ id: ObjectIdentifier, at startedAt: TimeInterval) {
         guard let timing = activeSpeechTiming, timing.utterance == id else { return }
+        sendPlaybackEvent(segment: timing.segment, began: true)
         let local = milliseconds(startedAt - timing.receivedAt)
         let full = timing.finalAt.map { milliseconds(startedAt - $0) } ?? -1
         let uncertainty = clockUncertainty.map(milliseconds) ?? -1
@@ -586,12 +617,19 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             return
         }
         guard queuedSpeech.remove(id) != nil, queuedSpeech.isEmpty else { return }
+        if let segment = activeSpeechTiming?.segment { sendPlaybackEvent(segment: segment, began: false) }
         activeSpeechTiming = nil
         playbackGate.finishPlayback()
         if running {
             status = "同传中"
             scheduleSpeech()
         }
+    }
+
+    private func sendPlaybackEvent(segment: Int, began: Bool) {
+        guard link.isReachable, !runID.isEmpty else { return }
+        link.sendMessage(["kind": "speechPlayback", "session": runID, "segment": segment, "began": began],
+                         replyHandler: nil, errorHandler: nil)
     }
     #else
     @Published var preparing = false
@@ -637,6 +675,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     private var liveLines: [Int: LiveLine] = [:]
+    private var playbackEcho = SpeechPlaybackEchoFilter()
     private var audioAt: TimeInterval = 0
     private var watchdog: Task<Void, Never>?
     private var previousIdleTimerSetting: Bool?
@@ -807,6 +846,9 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
            let apple = appleTranslator as? AppleLocalTranslation {
             do {
                 let translated = try await apple.translate(text, source: source)
+                guard TranscriptQuality.isUsable(translated) else {
+                    throw LocalError.message("苹果翻译返回了无效字幕")
+                }
                 if translationBackend == .apple { translationBackendStatus = "苹果翻译 · 请求高保真" }
                 return (translated, .apple)
             } catch is CancellationError {
@@ -825,6 +867,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                 else { c.resume(throwing: error ?? LocalError.message("未生成译文")) }
             }
         }
+        guard TranscriptQuality.isUsable(result) else { throw LocalError.message("翻译未生成可读字幕") }
         return (result, .google)
     }
 
@@ -1032,8 +1075,22 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String : Any]) {
-        guard message["kind"] as? String == "stop", let id = message["session"] as? String else { return }
-        Task { @MainActor in if self.runID == id { self.endSession() } }
+        guard let kind = message["kind"] as? String, let id = message["session"] as? String else { return }
+        if kind == "stop" {
+            Task { @MainActor in if self.runID == id { self.endSession() } }
+        } else if kind == "speechPlayback", let segment = message["segment"] as? Int,
+                  let began = message["began"] as? Bool {
+            let time = ProcessInfo.processInfo.systemUptime
+            DispatchQueue.main.async {
+                guard self.running, self.runID == id else { return }
+                if began, let caption = self.captions.first(where: { $0.id == segment && $0.final }) {
+                    self.playbackEcho.began(segment: segment, language: caption.source == "zh" ? "vi" : "zh",
+                                            text: caption.translated, at: time)
+                } else if !began {
+                    self.playbackEcho.ended(segment: segment, at: time)
+                }
+            }
+        }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveMessageData messageData: Data) {
@@ -1063,6 +1120,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         watchdog?.cancel()
         holdBackgroundTime()
         runID = id
+        playbackEcho = SpeechPlaybackEchoFilter()
         sessionStartedAt = Date()
         deletedSessionIDs.removeAll()
         assembler = PhraseAssembler()
@@ -1072,6 +1130,10 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         liveLines.removeAll()
         recognition.transcript = { [weak self] segment, transcript, startedAt, endpoint in
             self?.receiveTranscript(transcript, id: segment, startedAt: startedAt, endpoint: endpoint)
+        }
+        recognition.rejectsPlaybackEcho = { [weak self] id, source, text, start, final in
+            self?.playbackEcho.matches(CaptionScript.normalize(text, language: source), segment: id,
+                                       language: source, startedAt: start, final: final) == true
         }
         recognition.discarded = { [weak self] segment in
             self?.finishUnrecognized(segment)
@@ -1144,6 +1206,16 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private func receiveTranscript(_ transcript: LiveSpeechPipeline.Transcript, id: Int,
                                    startedAt: TimeInterval, endpoint: TimeInterval?) {
         let text = CaptionScript.normalize(transcript.text, language: transcript.source)
+        guard TranscriptQuality.isUsable(text),
+              !playbackEcho.matches(text, segment: id, language: transcript.source,
+                                    startedAt: startedAt, final: transcript.final) else {
+            if transcript.final {
+                liveLines.removeValue(forKey: id)?.translation?.cancel()
+                captions.removeAll { $0.id == id && !$0.final }
+                releaseBackgroundTimeIfIdle()
+            }
+            return
+        }
         var line = liveLines[id] ?? LiveLine(text: "", source: transcript.source, startedAt: startedAt)
         guard !line.final else { return }
         let previous = line.text
@@ -1258,6 +1330,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         liveLines[id] = line
         let caption = Caption(id: id, source: line.source, original: line.text, translated: translation,
                               final: final, engine: engine, version: line.revision).withSimplifiedChinese()
+        guard caption.hasUsableText else { return }
         if final {
             let delay = milliseconds(now - (line.endpointAt ?? line.startedAt))
             latencyLog.notice("run=\(self.runID, privacy: .public) segment=\(id) final_ms=\(delay) speech=\(line.speechEngine, privacy: .public)")

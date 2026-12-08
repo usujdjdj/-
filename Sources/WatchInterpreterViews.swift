@@ -33,9 +33,8 @@ struct WatchInterpreterView: View {
                             ForEach(model.captions) { caption in
                                 WatchTranscriptRow(caption: caption, theme: model.watchCaptionTheme,
                                                    latest: caption.id == model.captions.last?.id)
+                                    .id(caption.id)
                             }
-                            Color.clear.frame(height: 1).id("watch-latest")
-                                .accessibilityHidden(true)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 5)
@@ -61,18 +60,20 @@ struct WatchInterpreterView: View {
                             runningDock {
                                 following = true
                                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-                                    proxy.scrollTo("watch-latest", anchor: .bottom)
+                                    if let id = model.captions.last?.id { proxy.scrollTo(id, anchor: .top) }
                                 }
                             }
                         } else {
                             standbyDock
                         }
                     }
-                    .task(id: model.captions.last) {
-                        guard model.running, following, model.captions.last != nil else { return }
+                    .task(id: model.captions.last?.id) {
+                        // Keep the start of the same sentence still as its
+                        // original and translation are revised in place.
+                        guard model.running, following, let id = model.captions.last?.id else { return }
                         do { try await Task.sleep(for: .milliseconds(30)) } catch { return }
-                        guard following else { return }
-                        proxy.scrollTo("watch-latest", anchor: .bottom)
+                        guard following, model.captions.last?.id == id else { return }
+                        proxy.scrollTo(id, anchor: .top)
                     }
                 }
             }
@@ -297,6 +298,8 @@ struct WatchVoiceSettings: View {
                     } label: {
                         Label("语速与音高", systemImage: "slider.horizontal.3")
                     }
+                } footer: {
+                    Text("可在手表「播放中」调节媒体音量。")
                 }
                 Section {
                     NavigationLink {

@@ -86,6 +86,7 @@ final class LiveSpeechPipeline {
 
     var transcript: ((Int, Transcript, TimeInterval, TimeInterval?) -> Void)?
     var discarded: ((Int) -> Void)?
+    var rejectsPlaybackEcho: ((Int, String, String, TimeInterval, Bool) -> Bool)?
 
     func canRecognize(_ source: String) -> Bool { apple.canRecognize(source) }
 
@@ -149,10 +150,11 @@ final class LiveSpeechPipeline {
         segment.lastAppleUpdate = update.observedAt
         let text = update.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let evidence = Self.languageEvidence(text, presumed: language.source)
-        let plausible = !text.isEmpty && !TranscriptQuality.hasRepetitionLoop(text)
+        let echo = rejectsPlaybackEcho?(segment.id, source, text, segment.startedAt, update.final) == true
+        let plausible = TranscriptQuality.isUsable(text) && !echo
             && (evidence == source || (evidence == nil && language.source == source))
             && (update.confidence.map { $0 >= 0.45 } ?? true)
-        if !text.isEmpty && !plausible && (evidence != nil || update.confidence != nil) {
+        if !text.isEmpty && !plausible && !echo && (evidence != nil || update.confidence != nil) {
             segment.languageUncertain = true
         }
         if plausible {
@@ -230,7 +232,8 @@ final class LiveSpeechPipeline {
         guard segments[segment.id] === segment, segment.generation == generation,
               segment.race.draftWinner != .apple, tokenCount > segment.tokenCount else { return }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.count >= 2, !TranscriptQuality.hasRepetitionLoop(text) else { return }
+        guard TranscriptQuality.isUsable(text),
+              rejectsPlaybackEcho?(segment.id, source, text, segment.startedAt, false) != true else { return }
         if let evidence = Self.languageEvidence(text, presumed: source), evidence != source {
             segment.languageUncertain = true
             return
@@ -253,10 +256,11 @@ final class LiveSpeechPipeline {
         let text = result?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let evidence = Self.languageEvidence(text, presumed: result?.language)
         let source = evidence ?? result?.language
-        let plausible = !text.isEmpty && !TranscriptQuality.hasRepetitionLoop(text)
+        let echo = source.map { rejectsPlaybackEcho?(segment.id, $0, text, segment.startedAt, true) == true } ?? false
+        let plausible = TranscriptQuality.isUsable(text) && !echo
             && (source == "zh" || source == "vi")
             && result?.segments.contains(where: { $0.avgLogprob >= -1.0 && $0.noSpeechProb < 0.6 }) == true
-        if !plausible {
+        if !plausible && !echo {
             segment.languageUncertain = true
             language.observe(nil, segment: segment.id)
         }

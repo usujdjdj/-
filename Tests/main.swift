@@ -143,3 +143,30 @@ expect(languages.source == nil, "An older result cannot replace switch evidence"
 languages.observe("vi", segment: 2)
 expect(languages.source == "vi", "Reuse the new locale after a switch")
 print("Recognition race and session language checks passed")
+
+let photographedSymbols = String(repeating: "(", count: 29) + "\n" + String(repeating: "（", count: 30)
+expect(!TranscriptQuality.isUsable(photographedSymbols), "Do not render or speak the reported symbol-only loops")
+expect(TranscriptQuality.hasRepetitionLoop("你好" + String(repeating: "（(", count: 8)),
+       "Reject mixed-width symbol loops attached to otherwise valid text")
+expect(!TranscriptQuality.isUsable("？…… !"), "Punctuation alone is not speech")
+expect(TranscriptQuality.isUsable("Xin chào (bạn)!"), "Keep Vietnamese punctuation and diacritics")
+expect(TranscriptQuality.isUsable("100.000 ₫"), "Keep numbers, prices, and currency punctuation")
+expect(TranscriptQuality.isUsable("你好，多少钱？"), "Keep normal Mandarin text")
+
+var echo = SpeechPlaybackEchoFilter()
+echo.began(segment: 0, language: "vi", text: "Xin chào, bạn khỏe không?", at: 10)
+expect(echo.matches("Xin chào, bạn khỏe không!", segment: 1, language: "vi", startedAt: 10.2, final: true),
+       "A recorded copy of the Watch output must not become a second spoken caption")
+expect(echo.matches("Xin chào", segment: 1, language: "vi", startedAt: 10.2, final: false),
+       "Do not flash drafts that are still just a prefix of playback")
+expect(!echo.matches("Xin chào, tôi khỏe", segment: 1, language: "vi", startedAt: 10.2, final: true),
+       "Preserve an actual reply during playback")
+echo.ended(segment: 0, at: 11)
+expect(!echo.matches("Xin chào, bạn khỏe không?", segment: 2, language: "vi", startedAt: 12, final: true),
+       "A user can repeat the phrase once playback is over")
+expect(abs(WatchSpeechGain.amplify(0.2) - 0.3) < 0.001, "Boost quiet speech by 1.5 times")
+expect(WatchSpeechGain.amplify(1) < 1 && WatchSpeechGain.amplify(-1) > -1,
+       "Limit loud peaks without hard clipping")
+expect(WatchSpeechGain.amplify(0) == 0 && WatchSpeechGain.amplify(.nan) == 0,
+       "Silence and malformed samples are not amplified")
+print("Caption quality, playback echo, and speech gain checks passed")
