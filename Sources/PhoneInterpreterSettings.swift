@@ -15,6 +15,9 @@ struct PhoneInterpreterSettings: View {
         NavigationStack(path: $path) {
             List {
                 Section {
+                    InterfaceLanguagePicker()
+                }
+                Section {
                     Toggle(isOn: Binding(get: { model.watchPlaybackEnabled }, set: { enabled in
                         if model.watchPlaybackEnabled != enabled { model.toggleWatchPlayback() }
                     })) {

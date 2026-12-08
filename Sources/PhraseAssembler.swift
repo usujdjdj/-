@@ -370,10 +370,6 @@ enum SpeechRecognitionChoice: String, CaseIterable {
     }
 
     static func localeIdentifier(for source: String) -> String? {
-        switch source {
-        case "zh": return "zh-CN"
-        case "vi": return "vi-VN"
-        default: return nil
-        }
+        WatchSpeechLanguage(code: source)?.rawValue
     }
 }

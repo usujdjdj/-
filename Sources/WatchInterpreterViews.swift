@@ -24,7 +24,7 @@ struct WatchInterpreterView: View {
                                     Label("正在听", systemImage: "waveform")
                                         .font(.headline)
                                         .foregroundStyle(InterpreterPalette.watchBlue)
-                                    Text("请说中文或越南语。")
+                                    Text(model.conversationPartner.pairTitle)
                                         .font(.footnote)
                                         .foregroundStyle(.secondary)
                                 }
@@ -111,6 +111,8 @@ struct WatchInterpreterView: View {
                     .font(.headline.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
             }
+            Text(model.conversationPartner.pairTitle)
+                .font(.caption)
             VStack(alignment: .leading, spacing: 4) {
                 if model.starting || model.checkingPhoneConnection {
                     ProgressView().accessibilityLabel("正在连接")
@@ -272,6 +274,9 @@ struct WatchVoiceSettings: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    InterfaceLanguagePicker()
+                }
                 Section("播报声音") {
                     ForEach(WatchSpeechLanguage.allCases) { language in
                         NavigationLink {

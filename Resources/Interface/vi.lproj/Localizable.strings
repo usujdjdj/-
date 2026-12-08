@@ -178,3 +178,17 @@
 "音高" = "Cao độ";
 "高级设置" = "Cài đặt nâng cao";
 "黑底白字" = "Chữ trắng nền đen";
+"英语" = "Tiếng Anh";
+"俄语" = "Tiếng Nga";
+"韩语" = "Tiếng Hàn";
+"同传语言" = "Ngôn ngữ phiên dịch";
+"界面语言" = "Ngôn ngữ giao diện";
+"跟随系统" = "Theo hệ thống";
+"识别：苹果本机优先" = "Nhận dạng: ưu tiên Apple trên thiết bị";
+"识别：%@用苹果，%@用 WhisperKit" = "Nhận dạng: %@ dùng Apple, %@ dùng WhisperKit";
+"正在检查苹果翻译模型…" = "Đang kiểm tra mô hình dịch của Apple…";
+"苹果翻译模型未就绪，当前用 Google 离线" = "Mô hình dịch của Apple chưa sẵn sàng. Đang dùng Google ngoại tuyến.";
+"正在下载离线翻译包…" = "Đang tải mô hình dịch ngoại tuyến…";
+"用 Wi‑Fi 下载所选语言的离线模型。准备完成后可离线使用。" = "Tải mô hình cho ngôn ngữ đã chọn qua Wi‑Fi để sử dụng ngoại tuyến.";
+"用选定的任一语言对着手表说话。字幕会显示在这里。" = "Nói với đồng hồ bằng một trong hai ngôn ngữ đã chọn. Phụ đề sẽ hiện ở đây.";
+"请更新手表上的 UniVoice 后再使用此语言组合" = "Cập nhật UniVoice trên đồng hồ để dùng cặp ngôn ngữ này.";

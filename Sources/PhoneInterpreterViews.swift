@@ -21,7 +21,7 @@ struct PhoneInterpreterView: View {
                         if typeSize.isAccessibilitySize {
                             statuses.padding(.bottom, 12)
                         }
-                        if model.captions.isEmpty {
+                        if !model.ready || model.captions.isEmpty {
                             entryState
                         } else {
                             if !model.running && model.status != "已停止" {
@@ -137,13 +137,36 @@ struct PhoneInterpreterView: View {
                 .foregroundStyle(.primary)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("phone-title")
-            Text("中文 ↔ Tiếng Việt")
+            Menu {
+                ForEach(WatchSpeechLanguage.vietnamesePartners) { partner in
+                    Button {
+                        model.selectConversationPartner(partner)
+                    } label: {
+                        if model.conversationPartner == partner {
+                            Label(partner.pairTitle, systemImage: "checkmark")
+                        } else {
+                            Text(partner.pairTitle)
+                        }
+                    }
+                    .accessibilityIdentifier("conversation-language-\(partner.code)")
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Text(model.conversationPartner.pairTitle)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .accessibilityHidden(true)
+                }
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .padding(.vertical, 9)
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .background(.background, in: RoundedRectangle(cornerRadius: 10))
+            }
+            .accessibilityLabel("同传语言")
+            .accessibilityValue(model.conversationPartner.pairTitle)
+            .accessibilityIdentifier("conversation-language")
+            .disabled(model.running || model.preparing)
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -226,7 +249,7 @@ struct PhoneInterpreterView: View {
         } else if !model.ready {
             preparationState
         } else if model.running {
-            PhoneStateCard(icon: "waveform", title: "正在听", message: "对着手表说中文或越南语。字幕会显示在这里。")
+            PhoneStateCard(icon: "waveform", title: "正在听", message: "用选定的任一语言对着手表说话。字幕会显示在这里。")
         } else if !model.reachable {
             PhoneStateCard(icon: "applewatch", title: "连接你的 Apple Watch",
                            message: "请将手表靠近 iPhone，并在配对的手表上打开「UniVoice」。")
@@ -247,7 +270,7 @@ struct PhoneInterpreterView: View {
         let title = issue == .network ? "连接网络后重试" :
             issue == .unavailable ? "离线模型未能准备" : "准备离线模型"
         let message = issue == .network ? "检查 iPhone 的 Wi‑Fi 连接，再继续下载。" :
-            issue == .unavailable ? model.status : "用 Wi‑Fi 下载语音和中越翻译模型。准备完成后可离线使用。"
+            issue == .unavailable ? model.status : "用 Wi‑Fi 下载所选语言的离线模型。准备完成后可离线使用。"
         return PhoneStateCard(icon: issue == .network ? "wifi.slash" : "arrow.down.circle",
                               title: title, message: message) {
             Button {

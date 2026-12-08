@@ -8,6 +8,18 @@ import Combine
 import WhisperKit
 import MLKitTranslate
 import MLKitCommon
+
+private extension WatchSpeechLanguage {
+    var translationLanguage: TranslateLanguage {
+        switch self {
+        case .mandarin: return .chinese
+        case .vietnamese: return .vietnamese
+        case .english: return .english
+        case .russian: return .russian
+        case .korean: return .korean
+        }
+    }
+}
 #endif
 
 enum WatchCaptionTheme: String, CaseIterable, Identifiable {
@@ -47,8 +59,10 @@ struct Caption: Identifiable, Codable, Hashable, Sendable {
     let final: Bool
     var engine: TranslationBackend? = nil
     var version: Int? = nil
+    var target: String? = nil
 
     var revision: CaptionRevision { CaptionRevision(number: version ?? 0, final: final) }
+    var targetCode: String { target ?? (source == "vi" ? "zh" : "vi") }
     var hasUsableText: Bool {
         TranscriptQuality.isUsable(original) &&
             ((!final && translated.isEmpty) || TranscriptQuality.isUsable(translated))
@@ -57,8 +71,8 @@ struct Caption: Identifiable, Codable, Hashable, Sendable {
     func withSimplifiedChinese() -> Caption {
         Caption(id: id, source: source,
                 original: CaptionScript.normalize(original, language: source),
-                translated: CaptionScript.normalize(translated, language: source == "vi" ? "zh" : "vi"),
-                final: final, engine: engine, version: version)
+                translated: CaptionScript.normalize(translated, language: targetCode),
+                final: final, engine: engine, version: version, target: target)
     }
 }
 
@@ -157,6 +171,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         let enabled: Bool?
         let revision: Double?
         let theme: String?
+        let languagePartner: String?
         let phoneUptime: TimeInterval?
         let receivedAt: TimeInterval
     }
@@ -167,6 +182,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     @Published private(set) var checkingPhoneConnection = false
     @Published private(set) var lastFinalCaption: Caption?
     @Published private(set) var liveWatchCaption: Caption?
+    @Published private(set) var conversationPartner = WatchSpeechLanguage.mandarin
 
     func refreshPhoneConnection() {
         guard !running, !starting else { return }
@@ -311,7 +327,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             guard startAttemptID == id else { throw CancellationError() }
             let sentAt = ProcessInfo.processInfo.systemUptime
             let result = try await withCheckedThrowingContinuation { (c: CheckedContinuation<PhoneStartupReply, Error>) in
-                link.sendMessage(["kind":"start", "session":id], replyHandler: { reply in
+                link.sendMessage(["kind":"start", "session":id, "multilingual":true], replyHandler: { reply in
                     c.resume(returning: PhoneStartupReply(
                         ready: reply["ready"] as? Bool == true,
                         loading: reply["loading"] as? Bool == true,
@@ -319,6 +335,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                         enabled: reply["speechEnabled"] as? Bool,
                         revision: reply["speechRevision"] as? Double,
                         theme: reply["captionTheme"] as? String,
+                        languagePartner: reply["languagePartner"] as? String,
                         phoneUptime: reply["phoneUptime"] as? Double,
                         receivedAt: ProcessInfo.processInfo.systemUptime))
                 }, errorHandler: { _ in
@@ -333,7 +350,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                     clockUncertainty = halfRoundTrip
                 }
                 if let enabled = result.enabled, let revision = result.revision {
-                    applyWatchSettings(enabled, theme: result.theme, revision: revision)
+                    applyWatchSettings(enabled, theme: result.theme, partner: result.languagePartner, revision: revision)
                 }
                 return
             }
@@ -365,9 +382,12 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
     }
 
-    private func applyWatchSettings(_ enabled: Bool, theme: String?, revision: Double) {
+    private func applyWatchSettings(_ enabled: Bool, theme: String?, partner: String?, revision: Double) {
         guard revision.isFinite, revision >= watchSpeechRevision else { return }
         watchSpeechRevision = revision
+        if !running, let partner, let language = WatchSpeechLanguage(code: partner), language != .vietnamese {
+            conversationPartner = language
+        }
         if let theme, let choice = WatchCaptionTheme(rawValue: theme), choice != watchCaptionTheme {
             watchCaptionTheme = choice
             UserDefaults.standard.set(choice.rawValue, forKey: "watchCaptionTheme")
@@ -394,7 +414,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         guard let enabled = applicationContext["speechEnabled"] as? Bool,
               let revision = applicationContext["speechRevision"] as? Double else { return }
         let theme = applicationContext["captionTheme"] as? String
-        Task { @MainActor in self.applyWatchSettings(enabled, theme: theme, revision: revision) }
+        let partner = applicationContext["languagePartner"] as? String
+        Task { @MainActor in self.applyWatchSettings(enabled, theme: theme, partner: partner, revision: revision) }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String : Any]) {
@@ -402,7 +423,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
            let enabled = message["speechEnabled"] as? Bool,
            let revision = message["speechRevision"] as? Double {
             let theme = message["captionTheme"] as? String
-            Task { @MainActor in self.applyWatchSettings(enabled, theme: theme, revision: revision) }
+            let partner = message["languagePartner"] as? String
+            Task { @MainActor in self.applyWatchSettings(enabled, theme: theme, partner: partner, revision: revision) }
             return
         }
         guard let run = message["session"] as? String else { return }
@@ -420,7 +442,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         let engine = (message["engine"] as? String).flatMap(TranslationBackend.init(rawValue:))
         let caption = Caption(id: id, source: source, original: original, translated: translated,
                               final: message["final"] as? Bool ?? false, engine: engine,
-                              version: message["version"] as? Int)
+                              version: message["version"] as? Int, target: message["target"] as? String)
         guard caption.hasUsableText else { return }
         let phoneFinalAt = message["finalAt"] as? Double
         let receivedAt = ProcessInfo.processInfo.systemUptime
@@ -447,9 +469,9 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private func speakFinal(_ caption: Caption, finalAt: TimeInterval?, receivedAt: TimeInterval) {
         guard caption.final, !caption.translated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               spokenSegments.insert(caption.id).inserted, watchSpeechEnabled else { return }
-        let target: WatchSpeechLanguage = caption.source == "zh" ? .vietnamese : .mandarin
+        guard let target = WatchSpeechLanguage(code: caption.targetCode) else { return }
         guard let voice = voiceForWatch(target) else {
-            status = caption.source == "zh" ? "越南语语音不可用" : "中文语音不可用"
+            status = interfaceFormat("手表没有可用的%@语音", target.title)
             return
         }
         let utterance = makeWatchUtterance(caption.translated, voice: voice)
@@ -480,8 +502,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             try audio.setCategory(.playback, mode: .default)
             try audio.setActive(true)
             speech.delegate = self
-            let sample = language == .mandarin ? "你好，很高兴认识你。" : "Xin chào. Rất vui được gặp bạn."
-            let utterance = makeWatchUtterance(sample, voice: voice)
+            let utterance = makeWatchUtterance(language.previewText, voice: voice)
             previewUtteranceID = ObjectIdentifier(utterance)
             speechPreviewStatus = interfaceFormat("试听：%@", voice.name)
             speech.speak(utterance)
@@ -635,8 +656,14 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private var didCheckOnOpen = false
     private var modelIssue = "请先在 iPhone 准备离线模型"
     private var model: WhisperKit?
-    private var zhToVi: Translator?
-    private var viToZh: Translator?
+    @Published private(set) var conversationPartner: WatchSpeechLanguage = {
+        guard let code = UserDefaults.standard.string(forKey: "conversationPartner"),
+              let language = WatchSpeechLanguage(code: code), language != .vietnamese else { return .mandarin }
+        return language
+    }()
+    private var sessionPartner = WatchSpeechLanguage.mandarin
+    private var preparedTranslators: [String: Translator] = [:]
+    private var sessionTranslators: [String: Translator] = [:]
     private var assembler = PhraseAssembler()
     private struct LiveLine {
         var text: String
@@ -769,6 +796,24 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
     }
 
+    func selectConversationPartner(_ partner: WatchSpeechLanguage) {
+        guard !running, !preparing, partner != .vietnamese, partner != conversationPartner else { return }
+        conversationPartner = partner
+        UserDefaults.standard.set(partner.code, forKey: "conversationPartner")
+        ready = false
+        preparedTranslators.removeAll()
+        cachedModelFailed = false
+        preparationIssue = nil
+        status = "正在检查本机离线模型…"
+        refreshSpeechBackendStatus()
+        appleCheck?.cancel()
+        appleCheck = nil
+        appleTranslationReady = false
+        if translationBackend == .apple { refreshAppleTranslation() }
+        publishUpdatedWatchSettings()
+        Task { await prepare(allowDownload: false) }
+    }
+
     private func refreshSpeechBackendStatus() {
         appleSpeechNeedsPermission = speechBackend == .apple && AppleOfflineSpeech.authorization == .notDetermined
         appleSpeechPermissionDenied = speechBackend == .apple && AppleOfflineSpeech.authorization == .denied
@@ -779,12 +824,14 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                 : "识别：苹果未授权，当前用 WhisperKit"
             return
         }
-        let supported = ["zh", "vi"].filter { recognition.canRecognize($0) }
-        switch supported {
-        case ["zh", "vi"]: speechBackendStatus = "识别：苹果本机优先 · 中越"
-        case ["zh"]: speechBackendStatus = "识别：中文用苹果，越南语用 WhisperKit"
-        case ["vi"]: speechBackendStatus = "识别：越南语用苹果，中文用 WhisperKit"
-        default: speechBackendStatus = "识别：苹果本机不可用，当前用 WhisperKit"
+        let languages = [conversationPartner, WatchSpeechLanguage.vietnamese]
+        let supported = languages.filter { recognition.canRecognize($0.code) }
+        if supported.count == languages.count {
+            speechBackendStatus = "识别：苹果本机优先"
+        } else if let apple = supported.first, let whisper = languages.first(where: { $0 != apple }) {
+            speechBackendStatus = interfaceFormat("识别：%@用苹果，%@用 WhisperKit", apple.title, whisper.title)
+        } else {
+            speechBackendStatus = "识别：苹果本机不可用，当前用 WhisperKit"
         }
     }
 
@@ -802,12 +849,14 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         guard translationBackend == .apple, appleCheck == nil else { return }
         #if canImport(Translation) && canImport(FoundationModels) && compiler(>=6.2)
         if #available(iOS 26.4, *) {
-            translationBackendStatus = "正在检查苹果中越模型…"
+            translationBackendStatus = "正在检查苹果翻译模型…"
             let translator = (appleTranslator as? AppleLocalTranslation) ?? AppleLocalTranslation()
             appleTranslator = translator
+            let partner = conversationPartner
             appleCheck = Task { [weak self] in
-                let readiness = await translator.checkAvailability()
-                guard !Task.isCancelled, let self, self.translationBackend == .apple else { return }
+                let readiness = await translator.checkAvailability(partner: partner)
+                guard !Task.isCancelled, let self, self.translationBackend == .apple,
+                      self.conversationPartner == partner else { return }
                 self.appleCheck = nil
                 self.appleTranslationReady = readiness.ready
                 self.translationBackendStatus = readiness.status
@@ -819,22 +868,26 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         translationBackendStatus = "苹果高保真需 iOS 26.4 或更新，当前用 Google 离线"
     }
 
-    private func translateUsingSelectedBackend(_ text: String, source: String, google: Translator) async throws -> (String, TranslationBackend) {
+    private func translateUsingSelectedBackend(_ text: String, source: WatchSpeechLanguage, target: WatchSpeechLanguage,
+                                               google: Translator) async throws -> (String, TranslationBackend) {
         #if canImport(Translation) && canImport(FoundationModels) && compiler(>=6.2)
         if #available(iOS 26.4, *),
+           sessionPartner == conversationPartner,
            translationBackend.effective(appleReady: appleTranslationReady) == .apple,
            let apple = appleTranslator as? AppleLocalTranslation {
             do {
-                let translated = try await apple.translate(text, source: source)
+                let translated = try await apple.translate(text, source: source, target: target)
                 guard TranscriptQuality.isUsable(translated) else {
                     throw LocalError.message("苹果翻译返回了无效字幕")
                 }
-                if translationBackend == .apple { translationBackendStatus = "苹果翻译 · 请求高保真" }
+                if translationBackend == .apple && sessionPartner == conversationPartner {
+                    translationBackendStatus = "苹果翻译 · 请求高保真"
+                }
                 return (translated, .apple)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                if translationBackend == .apple {
+                if translationBackend == .apple && sessionPartner == conversationPartner {
                     appleTranslationReady = false
                     translationBackendStatus = "苹果本机翻译未能完成，已回退 Google 离线"
                 }
@@ -905,60 +958,68 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         preparationIssue = nil
         modelProgress = nil
         cachedModelFailed = false
+        let partner = conversationPartner
+        let vietnamese = WatchSpeechLanguage.vietnamese
         if !allowDownload && !foreground { holdBackgroundTime() }
         status = "正在检查本机离线模型…"
         defer {
             preparing = false
             modelProgress = nil
-            if !running { releaseBackgroundTime() }
+            releaseBackgroundTimeIfIdle()
         }
         do {
             let base = try FileManager.default.url(for: .applicationSupportDirectory,
                                                    in: .userDomainMask, appropriateFor: nil, create: true)
                 .appendingPathComponent("OfflineSpeech", isDirectory: true)
-            let cached = speechCache(in: base)
-            let hasChinese = Self.hasLanguage(.chinese)
-            let hasVietnamese = Self.hasLanguage(.vietnamese)
-            if !allowDownload && (cached == nil || !hasChinese || !hasVietnamese) {
-                let missing = [(cached == nil, "语音模型"), (!hasChinese, "中文包"), (!hasVietnamese, "越南语包")]
-                    .filter { $0.0 }.map { interfaceText($0.1) }.formatted(.list(type: .and))
+            let cached = model == nil ? speechCache(in: base) : nil
+            let missingSpeech = model == nil && cached == nil
+            let missingLanguages = [partner, vietnamese].filter { !Self.hasLanguage($0.translationLanguage) }
+            if !allowDownload && (missingSpeech || !missingLanguages.isEmpty) {
+                var missing = missingLanguages.map(\.title)
+                if missingSpeech { missing.insert(interfaceText("语音模型"), at: 0) }
                 cachedModelFailed = true
                 preparationIssue = .missing
-                status = interfaceFormat("缺少%@，请在 iPhone 上用 Wi-Fi 下载", missing)
+                status = interfaceFormat("缺少%@，请在 iPhone 上用 Wi-Fi 下载", missing.formatted(.list(type: .and)))
                 modelIssue = "请先在 iPhone 准备离线模型"
                 return
             }
-            let folder: URL
-            if let cached {
-                folder = cached
-            } else {
-                status = "正在下载语音模型"
-                folder = try await WhisperKit.download(variant: "openai_whisper-small", downloadBase: base) { progress in
-                    let fraction = progress.fractionCompleted
-                    Task { @MainActor in
-                        guard self.preparing, self.status == "正在下载语音模型",
-                              fraction.isFinite, fraction >= 0, fraction <= 1 else { return }
-                        self.modelProgress = max(self.modelProgress ?? 0, fraction)
+            if model == nil {
+                let folder: URL
+                if let cached {
+                    folder = cached
+                } else {
+                    status = "正在下载语音模型"
+                    folder = try await WhisperKit.download(variant: "openai_whisper-small", downloadBase: base) { progress in
+                        let fraction = progress.fractionCompleted
+                        Task { @MainActor in
+                            guard self.preparing, self.status == "正在下载语音模型",
+                                  fraction.isFinite, fraction >= 0, fraction <= 1 else { return }
+                            self.modelProgress = max(self.modelProgress ?? 0, fraction)
+                        }
                     }
+                    modelProgress = nil
                 }
-                modelProgress = nil
+                status = cached == nil ? "正在加载语音模型…" : "正在加载本机语音模型…"
+                model = try await WhisperKit(WhisperKitConfig(
+                    model: "openai_whisper-small", downloadBase: base, modelFolder: folder.path,
+                    verbose: false, load: true, download: false
+                ))
+                if folder.path.hasPrefix(base.path + "/") {
+                    UserDefaults.standard.set(String(folder.path.dropFirst(base.path.count + 1)), forKey: "offlineSpeechFolder")
+                }
             }
-            status = cached == nil ? "正在加载语音模型…" : "正在加载本机语音模型…"
-            let speech = try await WhisperKit(WhisperKitConfig(
-                model: "openai_whisper-small", downloadBase: base, modelFolder: folder.path,
-                verbose: false, load: true, download: false
-            ))
-            if folder.path.hasPrefix(base.path + "/") {
-                UserDefaults.standard.set(String(folder.path.dropFirst(base.path.count + 1)), forKey: "offlineSpeechFolder")
+            let toVietnamese = Translator.translator(options: TranslatorOptions(
+                sourceLanguage: partner.translationLanguage, targetLanguage: vietnamese.translationLanguage))
+            let fromVietnamese = Translator.translator(options: TranslatorOptions(
+                sourceLanguage: vietnamese.translationLanguage, targetLanguage: partner.translationLanguage))
+            if !missingLanguages.isEmpty {
+                status = "正在下载离线翻译包…"
+                try await Self.download(toVietnamese)
+                if [partner, vietnamese].contains(where: { !Self.hasLanguage($0.translationLanguage) }) {
+                    try await Self.download(fromVietnamese)
+                }
             }
-            let zh = Translator.translator(options: TranslatorOptions(sourceLanguage: .chinese, targetLanguage: .vietnamese))
-            let vi = Translator.translator(options: TranslatorOptions(sourceLanguage: .vietnamese, targetLanguage: .chinese))
-            if !hasChinese || !hasVietnamese {
-                status = "正在下载缺少的中越翻译包…"
-                try await Self.download(zh)
-                if !Self.hasLanguage(.chinese) || !Self.hasLanguage(.vietnamese) { try await Self.download(vi) }
-            }
-            model = speech; zhToVi = zh; viToZh = vi
+            preparedTranslators = [partner.code: toVietnamese, vietnamese.code: fromVietnamese]
             ready = true
             status = "离线模型已就绪"
         } catch {
@@ -1007,7 +1068,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     private var watchSpeechPreference: [String: Any] {
         ["speechEnabled": watchPlaybackEnabled, "speechRevision": watchPlaybackRevision,
-         "captionTheme": watchCaptionTheme.rawValue]
+         "captionTheme": watchCaptionTheme.rawValue, "languagePartner": conversationPartner.code]
     }
 
     private func publishWatchSpeechSetting() {
@@ -1035,7 +1096,12 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         guard message["kind"] as? String == "start", let id = message["session"] as? String else {
             replyHandler(["ready":false]); return
         }
+        let multilingual = message["multilingual"] as? Bool == true
         Task { @MainActor in
+            guard self.conversationPartner == .mandarin || multilingual else {
+                replyHandler(["ready":false, "reason":"请更新手表上的 UniVoice 后再使用此语言组合"])
+                return
+            }
             if self.ready {
                 if !self.running || self.runID != id { self.beginSession(id) }
                 var response = self.watchSpeechPreference
@@ -1064,7 +1130,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             DispatchQueue.main.async {
                 guard self.running, self.runID == id else { return }
                 if began, let caption = self.captions.first(where: { $0.id == segment && $0.final }) {
-                    self.playbackEcho.began(segment: segment, language: caption.source == "zh" ? "vi" : "zh",
+                    self.playbackEcho.began(segment: segment, language: caption.targetCode,
                                             text: caption.translated, at: time)
                 } else if !began {
                     self.playbackEcho.ended(segment: segment, at: time)
@@ -1104,7 +1170,9 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         sessionStartedAt = Date()
         deletedSessionIDs.removeAll()
         assembler = PhraseAssembler()
-        recognition.reset()
+        sessionPartner = conversationPartner
+        sessionTranslators = preparedTranslators
+        recognition.reset(partner: sessionPartner)
         recognition.choice = speechBackend
         for line in liveLines.values { line.translation?.cancel() }
         liveLines.removeAll()
@@ -1185,6 +1253,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     private func receiveTranscript(_ transcript: LiveSpeechPipeline.Transcript, id: Int,
                                    startedAt: TimeInterval, endpoint: TimeInterval?) {
+        guard sessionPartner.target(for: transcript.source) != nil else { return }
         let text = CaptionScript.normalize(transcript.text, language: transcript.source)
         guard TranscriptQuality.isUsable(text),
               !playbackEcho.matches(text, segment: id, language: transcript.source,
@@ -1230,7 +1299,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         let translated = line.translatedText == nil ? "" : existing?.translated ?? ""
         let engine = translated.isEmpty ? nil : existing?.engine
         let canReuseFinal = transcript.final && line.translatedText == text && !translated.isEmpty
-            && engine == translationBackend.effective(appleReady: appleTranslationReady)
+            && engine == translationBackend.effective(appleReady: appleTranslationReady && sessionPartner == conversationPartner)
         if canReuseFinal {
             render(id: id, translation: translated, engine: engine, final: true)
         } else {
@@ -1248,12 +1317,13 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     private func startTranslation(_ text: String, for id: Int, final: Bool, debounce: Bool = false) {
         guard var line = liveLines[id],
-              let translator = line.source == "zh" ? zhToVi : viToZh else { return }
+              let source = WatchSpeechLanguage(code: line.source),
+              let target = sessionPartner.target(for: line.source),
+              let translator = sessionTranslators[line.source] else { return }
         if !final && liveLines.values.filter({ !$0.final && $0.translation != nil }).count >= 2 { return }
         line.translationTicket += 1
         let ticket = line.translationTicket
         let session = runID
-        let source = line.source
         line.translatingText = text
         line.translation = Task { [weak self] in
             if debounce {
@@ -1267,7 +1337,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                 return
             }
             do {
-                let (result, engine) = try await self.translateUsingSelectedBackend(text, source: source, google: translator)
+                let (result, engine) = try await self.translateUsingSelectedBackend(text, source: source, target: target,
+                                                                                    google: translator)
                 guard self.runID == session, !Task.isCancelled,
                       self.liveLines[id]?.translationTicket == ticket,
                       self.liveLines[id]?.text.hasPrefix(text) == true else { return }
@@ -1299,7 +1370,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     private func render(id: Int, translation: String, engine: TranslationBackend?, final: Bool) {
-        guard var line = liveLines[id] else { return }
+        guard var line = liveLines[id], let target = sessionPartner.target(for: line.source) else { return }
         line.revision += 1
         let now = ProcessInfo.processInfo.systemUptime
         if !final && !translation.isEmpty && !line.didLogDraftTranslation {
@@ -1309,7 +1380,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
         liveLines[id] = line
         let caption = Caption(id: id, source: line.source, original: line.text, translated: translation,
-                              final: final, engine: engine, version: line.revision).withSimplifiedChinese()
+                              final: final, engine: engine, version: line.revision, target: target.code).withSimplifiedChinese()
         guard caption.hasUsableText else { return }
         if final {
             let delay = milliseconds(now - (line.endpointAt ?? line.startedAt))
@@ -1334,6 +1405,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private func sendCaptionToWatch(_ caption: Caption, finalAt: TimeInterval?) {
         guard link.isReachable else { return }
         var message: [String: Any] = ["session": runID, "segment": caption.id, "source": caption.source,
+                                      "target": caption.targetCode,
                                       "original": caption.original, "translated": caption.translated,
                                       "final": caption.final, "version": caption.version ?? 0]
         if let engine = caption.engine { message["engine"] = engine.rawValue }
@@ -1352,25 +1424,32 @@ enum LocalError: LocalizedError {
 struct InterpreterApp: App {
     @StateObject private var model = Interpreter()
     @Environment(\.scenePhase) private var phase
+    @AppStorage(InterfaceLanguage.preferenceKey) private var interfaceLanguage = InterfaceLanguage.system
 
     var body: some Scene {
         WindowGroup {
-            #if os(watchOS)
-            WatchInterpreterView(model: model)
-                .onChange(of: phase, initial: true) { _, value in
-                    if value == .active { model.refreshPhoneConnection() }
-                }
-            #else
-            PhoneInterpreterView(model: model)
-                .preferredColorScheme(.light)
-                .onChange(of: phase, initial: true) { _, value in
-                    model.setForeground(value == .active)
-                }
-                .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
-                    model.saveHistoryIfUnlocked()
-                }
-            #endif
+            interpreterView.transformEnvironment(\.locale) { locale in
+                if let selected = interfaceLanguage.locale { locale = selected }
+            }
         }
+    }
+
+    @ViewBuilder private var interpreterView: some View {
+        #if os(watchOS)
+        WatchInterpreterView(model: model)
+            .onChange(of: phase, initial: true) { _, value in
+                if value == .active { model.refreshPhoneConnection() }
+            }
+        #else
+        PhoneInterpreterView(model: model)
+            .preferredColorScheme(.light)
+            .onChange(of: phase, initial: true) { _, value in
+                model.setForeground(value == .active)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+                model.saveHistoryIfUnlocked()
+            }
+        #endif
     }
 }
 

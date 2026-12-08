@@ -28,7 +28,7 @@ struct InterpreterShortcutView: View {
                     Label("UniVoice", systemImage: "waveform")
                         .font(.headline.weight(.semibold))
                         .widgetAccentable()
-                    Text("中文 ↔ Tiếng Việt")
+                    Text("同传")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }

@@ -72,6 +72,8 @@ final class LiveSpeechPipeline {
     private var segments: [Int: Segment] = [:]
     private var language = SessionSpeechLanguage()
     private var languageProbe: (id: Int, generation: Int)?
+    private var partner = WatchSpeechLanguage.mandarin
+    private var candidates: [String] { [partner.code, WatchSpeechLanguage.vietnamese.code] }
     var choice: SpeechRecognitionChoice = .apple {
         didSet {
             guard choice != oldValue, choice == .whisper else { return }
@@ -90,7 +92,7 @@ final class LiveSpeechPipeline {
 
     func canRecognize(_ source: String) -> Bool { apple.canRecognize(source) }
 
-    func reset() {
+    func reset(partner: WatchSpeechLanguage? = nil) {
         for segment in segments.values {
             segment.cancelWhisper()
             segment.cancelApple()
@@ -98,6 +100,7 @@ final class LiveSpeechPipeline {
         segments.removeAll()
         language = SessionSpeechLanguage()
         languageProbe = nil
+        if let partner { self.partner = partner }
     }
 
     func feed(_ update: PhraseUpdate, model: WhisperKit) {
@@ -111,8 +114,8 @@ final class LiveSpeechPipeline {
                 for stale in Array(segments.values) where stale.id < oldest && stale.whisper == nil {
                     close(stale, success: false)
                 }
-                let candidates = language.source.map { [$0] } ?? ["zh", "vi"]
-                let locale = choice == .apple ? candidates.first { apple.canRecognize($0) } : nil
+                let locales = language.source.map { [$0] } ?? candidates
+                let locale = choice == .apple ? locales.first { apple.canRecognize($0) } : nil
                 segment = Segment(id: id, startedAt: startedAt, appleLocale: locale)
                 segments[id] = segment
                 startApple(segment)
@@ -149,7 +152,7 @@ final class LiveSpeechPipeline {
         guard update.observedAt > segment.lastAppleUpdate else { return }
         segment.lastAppleUpdate = update.observedAt
         let text = update.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let evidence = Self.languageEvidence(text, presumed: language.source)
+        let evidence = languageEvidence(text, presumed: language.source)
         let echo = rejectsPlaybackEcho?(segment.id, source, text, segment.startedAt, update.final) == true
         let plausible = TranscriptQuality.isUsable(text) && !echo
             && (evidence == source || (evidence == nil && language.source == source))
@@ -192,7 +195,7 @@ final class LiveSpeechPipeline {
 
         let shouldProbe = (language.source == nil || segment.languageUncertain) && languageProbe == nil
         if shouldProbe { languageProbe = (job.id, generation) }
-        let locale = shouldProbe ? nil : language.source ?? segment.appleLocale ?? "zh"
+        let locale = shouldProbe ? nil : language.source ?? segment.appleLocale ?? partner.code
         let options = DecodingOptions(language: locale, temperatureFallbackCount: 0, sampleLength: 128,
                                       detectLanguage: shouldProbe, skipSpecialTokens: true, withoutTimestamps: true,
                                       windowClipTime: 0)
@@ -200,8 +203,9 @@ final class LiveSpeechPipeline {
             whisperEnded(nil, segment: segment, generation: generation)
             return
         }
-        let chinese = tokenizer.convertTokenToId("<|zh|>")
-        let vietnamese = tokenizer.convertTokenToId("<|vi|>")
+        let languageTokens = candidates.compactMap { code in
+            tokenizer.convertTokenToId("<|\(code)|>").map { (code: code, token: $0) }
+        }
         // Use separate progress and decoder inputs per phrase. The loaded
         // Core ML models stay shared, just as with WhisperKit's batch workers.
         let decoder = model.setupTranscribeTask(currentTimings: .init(), progress: Progress(totalUnitCount: 1),
@@ -212,8 +216,7 @@ final class LiveSpeechPipeline {
             let result = try? await decoder.run(audioArray: job.samples, decodeOptions: options) { progress in
                 guard !ticket.shouldStop else { return false }
                 let tokens = progress.tokens
-                let source = chinese.map(tokens.contains) == true ? "zh"
-                    : vietnamese.map(tokens.contains) == true ? "vi" : locale
+                let source = languageTokens.first { tokens.contains($0.token) }?.code ?? locale
                 if let source, (progress.avgLogprob ?? 0) >= -1.0 {
                     Task { @MainActor [weak self, weak segment] in
                         guard let self, let segment else { return }
@@ -234,7 +237,7 @@ final class LiveSpeechPipeline {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard TranscriptQuality.isUsable(text),
               rejectsPlaybackEcho?(segment.id, source, text, segment.startedAt, false) != true else { return }
-        if let evidence = Self.languageEvidence(text, presumed: source), evidence != source {
+        if let evidence = languageEvidence(text, presumed: source), evidence != source {
             segment.languageUncertain = true
             return
         }
@@ -254,11 +257,11 @@ final class LiveSpeechPipeline {
         segment.ticket = nil
 
         let text = result?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let evidence = Self.languageEvidence(text, presumed: result?.language)
+        let evidence = languageEvidence(text, presumed: result?.language)
         let source = evidence ?? result?.language
         let echo = source.map { rejectsPlaybackEcho?(segment.id, $0, text, segment.startedAt, true) == true } ?? false
         let plausible = TranscriptQuality.isUsable(text) && !echo
-            && (source == "zh" || source == "vi")
+            && source.map(candidates.contains) == true
             && result?.segments.contains(where: { $0.avgLogprob >= -1.0 && $0.noSpeechProb < 0.6 }) == true
         if !plausible && !echo {
             segment.languageUncertain = true
@@ -303,18 +306,27 @@ final class LiveSpeechPipeline {
         if !success { discarded?(segment.id) }
     }
 
-    private static func languageEvidence(_ text: String, presumed: String?) -> String? {
-        if text.unicodeScalars.contains(where: { (0x3400...0x9fff).contains($0.value) }) { return "zh" }
-        // In an established Vietnamese turn, ASCII names or words without
-        // diacritics do not warrant another language classifier invocation.
-        guard presumed != "vi", text.unicodeScalars.filter({ CharacterSet.letters.contains($0) }).count >= 3 else {
-            return nil
+    private func languageEvidence(_ text: String, presumed: String?) -> String? {
+        var letters = 0
+        var script: WatchSpeechLanguage?
+        for scalar in text.unicodeScalars where CharacterSet.letters.contains(scalar) {
+            letters += 1
+            switch scalar.value {
+            case 0x1100...0x11ff, 0x3130...0x318f, 0xac00...0xd7af: return "ko"
+            case 0x0400...0x052f: return "ru"
+            case 0x3400...0x9fff: script = .mandarin
+            default: break
+            }
         }
+        if let script { return script.code }
+        // In an established Vietnamese turn, ASCII names or words without
+        // diacritics need a classifier only when English is the other language.
+        guard letters >= 3, presumed != "vi" || partner == .english else { return nil }
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(text)
-        if let vietnamese = recognizer.languageHypotheses(withMaximum: 2)[.vietnamese], vietnamese >= 0.8 {
-            return "vi"
-        }
+        let hypotheses = recognizer.languageHypotheses(withMaximum: 2)
+        if hypotheses[.vietnamese, default: 0] >= 0.8 { return "vi" }
+        if partner == .english, letters >= 5, hypotheses[.english, default: 0] >= 0.8 { return "en" }
         return nil
     }
 }

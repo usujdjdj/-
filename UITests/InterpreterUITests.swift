@@ -93,6 +93,41 @@ final class InterpreterUITests: XCTestCase {
     }
 
     @MainActor
+    func testConversationLanguageSelection() {
+        let app = application(in: "zh-Hans")
+        app.launch()
+        let menu = app.buttons["conversation-language"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 12))
+        for (code, pair) in [("en", "英语 ↔ 越南语"), ("ko", "韩语 ↔ 越南语"),
+                             ("ru", "俄语 ↔ 越南语"), ("zh", "中文 ↔ 越南语")] {
+            expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: menu)
+            waitForExpectations(timeout: 12)
+            menu.tap()
+            let option = app.buttons["conversation-language-\(code)"]
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            option.tap()
+            XCTAssertEqual(menu.value as? String, pair)
+        }
+    }
+
+    @MainActor
+    func testInterfaceLanguageOverrideAndSystemDefault() {
+        let app = application(in: "zh-Hans")
+        app.launch()
+        app.buttons["settings"].tap()
+        let picker = app.buttons["interface-language"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 6))
+        picker.tap()
+        XCTAssertTrue(app.staticTexts["English"].waitForExistence(timeout: 6))
+        app.staticTexts["English"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 6))
+        picker.tap()
+        XCTAssertTrue(app.staticTexts["System Default"].waitForExistence(timeout: 6))
+        app.staticTexts["System Default"].tap()
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 6))
+    }
+
+    @MainActor
     private func application(in language: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(\(language))"]

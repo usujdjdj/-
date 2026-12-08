@@ -49,9 +49,31 @@ struct InterpreterStatusPill: View {
 }
 
 extension Caption {
-    var directionTitle: String { interfaceText(source == "zh" ? "中文 → 越南语" : "越南语 → 中文") }
+    var directionTitle: String {
+        let from = WatchSpeechLanguage(code: source)?.title ?? source
+        let to = WatchSpeechLanguage(code: targetCode)?.title ?? targetCode
+        return "\(from) → \(to)"
+    }
 
     var shareText: String {
         [directionTitle, original, translated].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+}
+
+struct InterfaceLanguagePicker: View {
+    @AppStorage(InterfaceLanguage.preferenceKey) private var language = InterfaceLanguage.system
+
+    var body: some View {
+        Picker("界面语言", selection: $language) {
+            ForEach(InterfaceLanguage.allCases) { option in
+                Text(option.title)
+                    .tag(option)
+                    .accessibilityIdentifier("interface-option-\(option.id)")
+            }
+        }
+        .accessibilityIdentifier("interface-language")
+        #if os(iOS)
+        .pickerStyle(.navigationLink)
+        #endif
     }
 }

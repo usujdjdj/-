@@ -122,7 +122,19 @@ expect(!TranscriptQuality.hasRepetitionLoop("今天星期几？今天星期几�
 print("Transcript loop regression checks passed")
 expect(SpeechRecognitionChoice.localeIdentifier(for: "zh") == "zh-CN", "Route Mandarin to its Apple locale")
 expect(SpeechRecognitionChoice.localeIdentifier(for: "vi") == "vi-VN", "Route Vietnamese to its Apple locale")
-expect(SpeechRecognitionChoice.localeIdentifier(for: "en") == nil, "Don't dispatch other languages to Apple's Mandarin or Vietnamese recognizer")
+expect(SpeechRecognitionChoice.localeIdentifier(for: "en") == "en-US", "Route English to its Apple locale")
+expect(SpeechRecognitionChoice.localeIdentifier(for: "ru") == "ru-RU", "Route Russian to its Apple locale")
+expect(SpeechRecognitionChoice.localeIdentifier(for: "ko") == "ko-KR", "Route Korean to its Apple locale")
+expect(SpeechRecognitionChoice.localeIdentifier(for: "fr") == nil, "Do not dispatch an unsupported language to Apple")
+for partner in WatchSpeechLanguage.vietnamesePartners {
+    expect(partner.target(for: partner.code) == .vietnamese, "Each selected partner can translate to Vietnamese")
+    expect(partner.target(for: "vi") == partner, "Vietnamese translates to the selected partner")
+    expect(partner.target(for: "fr") == nil, "Unsupported input must not enter translation")
+    for other in WatchSpeechLanguage.vietnamesePartners where other != partner {
+        expect(partner.target(for: other.code) == nil, "Recognition must stay within the selected pair")
+        expect(!partner.matches(other.rawValue), "A voice from another language must not be selected")
+    }
+}
 print("Apple speech locale routing checks passed")
 
 var race = RecognitionRace()

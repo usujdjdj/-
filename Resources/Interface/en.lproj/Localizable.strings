@@ -178,3 +178,17 @@
 "音高" = "Pitch";
 "高级设置" = "Advanced settings";
 "黑底白字" = "White on black";
+"英语" = "English";
+"俄语" = "Russian";
+"韩语" = "Korean";
+"同传语言" = "Conversation languages";
+"界面语言" = "Interface Language";
+"跟随系统" = "System Default";
+"识别：苹果本机优先" = "Recognition: Apple on-device preferred";
+"识别：%@用苹果，%@用 WhisperKit" = "Recognition: %@ uses Apple, %@ uses WhisperKit";
+"正在检查苹果翻译模型…" = "Checking Apple translation models…";
+"苹果翻译模型未就绪，当前用 Google 离线" = "Apple translation models aren’t ready. Using Google offline.";
+"正在下载离线翻译包…" = "Downloading offline translation models…";
+"用 Wi‑Fi 下载所选语言的离线模型。准备完成后可离线使用。" = "Download models for the selected languages over Wi‑Fi to use them offline.";
+"用选定的任一语言对着手表说话。字幕会显示在这里。" = "Speak to your watch in either selected language. Captions appear here.";
+"请更新手表上的 UniVoice 后再使用此语言组合" = "Update UniVoice on your watch to use these languages.";
