@@ -16,12 +16,12 @@ permissions:
 
 jobs:
   package:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - name: Test caption segmentation, local voices and startup buffering
         run: |
-          swiftc Sources/PhraseAssembler.swift Sources/CaptionScript.swift Sources/SpeechVoiceSelection.swift Tests/main.swift -o /tmp/phrase-checks
+          swiftc Sources/PhraseAssembler.swift Sources/CaptionScript.swift Sources/SpeechVoiceSelection.swift Sources/TranslationBackend.swift Tests/main.swift -o /tmp/phrase-checks
           /tmp/phrase-checks
       - run: brew install xcodegen
       - run: xcodegen generate

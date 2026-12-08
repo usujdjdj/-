@@ -78,3 +78,8 @@ expect(speechWork.popNext()?.final == true, "Final work must run before drafts")
 expect(speechWork.popNext()?.samples == [0.4], "Only the latest draft may be transcribed")
 expect(speechWork.popNext() == nil, "No stale drafts can pile up")
 expect(WatchSpeechPitch.lower.multiplier < 1 && WatchSpeechPitch.higher.multiplier > 1, "Pitch options must differ audibly")
+
+expect(TranslationBackend.apple.effective(appleReady: false) == .google, "Requested Apple must fall back when device cannot translate")
+expect(TranslationBackend.apple.effective(appleReady: true) == .apple, "Use Apple only after availability is checked")
+expect(TranslationBackend.google.effective(appleReady: true) == .google, "Do not override the user's Google setting")
+print("Translation engine routing checks passed")

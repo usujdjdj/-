@@ -39,12 +39,13 @@ struct Caption: Identifiable, Codable, Hashable, Sendable {
     let original: String
     let translated: String
     let final: Bool
+    var engine: TranslationBackend? = nil
 
     func withSimplifiedChinese() -> Caption {
         Caption(id: id, source: source,
                 original: CaptionScript.normalize(original, language: source),
                 translated: CaptionScript.normalize(translated, language: source == "vi" ? "zh" : "vi"),
-                final: final)
+                final: final, engine: engine)
     }
 }
 
@@ -327,7 +328,9 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         guard let id = message["segment"] as? Int, let source = message["source"] as? String,
               let original = message["original"] as? String,
               let translated = message["translated"] as? String else { return }
-        let caption = Caption(id: id, source: source, original: original, translated: translated, final: message["final"] as? Bool ?? false)
+        let engine = (message["engine"] as? String).flatMap(TranslationBackend.init(rawValue:))
+        let caption = Caption(id: id, source: source, original: original, translated: translated,
+                              final: message["final"] as? Bool ?? false, engine: engine)
         Task { @MainActor in
             guard run == self.runID, self.running else { return }
             if let existing = self.captions.firstIndex(where: { $0.id == id }) {
@@ -500,7 +503,13 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     @Published var foreground = false
     @Published private(set) var watchPlaybackEnabled = UserDefaults.standard.object(forKey: "watchPlaybackEnabled") as? Bool ?? true
     private var watchPlaybackRevision = UserDefaults.standard.double(forKey: "watchPlaybackRevision")
-    private var didCheckOnOpen = false
+    @Published private(set) var translationBackend = TranslationBackend(
+        rawValue: UserDefaults.standard.string(forKey: "translationBackend") ?? ""
+    ) ?? .google
+    @Published private(set) var appleTranslationReady = false
+    @Published private(set) var translationBackendStatus = "Google 离线"
+    private var appleTranslator: Any?
+    private var appleCheck: Task<Void, Never>?
     private var modelIssue = "请先在 iPhone 准备离线模型"
     private var model: WhisperKit?
     private var zhToVi: Translator?
@@ -589,11 +598,71 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         foreground = value
         if value {
             saveHistoryIfUnlocked()
+            if translationBackend == .apple { refreshAppleTranslation() }
             if !didCheckOnOpen {
                 didCheckOnOpen = true
                 Task { await prepare(allowDownload: false) }
             }
         }
+    }
+
+    func chooseTranslationBackend(_ choice: TranslationBackend) {
+        translationBackend = choice
+        UserDefaults.standard.set(choice.rawValue, forKey: "translationBackend")
+        appleCheck?.cancel()
+        appleCheck = nil
+        appleTranslationReady = false
+        if choice == .apple { refreshAppleTranslation() }
+        else { translationBackendStatus = "Google 离线" }
+    }
+
+    private func refreshAppleTranslation() {
+        guard translationBackend == .apple, appleCheck == nil else { return }
+        #if canImport(Translation) && canImport(FoundationModels) && compiler(>=6.2)
+        if #available(iOS 26.4, *) {
+            translationBackendStatus = "正在检查苹果中越模型…"
+            let translator = (appleTranslator as? AppleLocalTranslation) ?? AppleLocalTranslation()
+            appleTranslator = translator
+            appleCheck = Task { [weak self] in
+                let readiness = await translator.checkAvailability()
+                guard !Task.isCancelled, let self, self.translationBackend == .apple else { return }
+                self.appleCheck = nil
+                self.appleTranslationReady = readiness.ready
+                self.translationBackendStatus = readiness.status
+            }
+            return
+        }
+        #endif
+        appleTranslationReady = false
+        translationBackendStatus = "苹果高保真需 iOS 26.4 或更新，当前用 Google 离线"
+    }
+
+    private func translateUsingSelectedBackend(_ text: String, source: String, google: Translator) async throws -> (String, TranslationBackend) {
+        #if canImport(Translation) && canImport(FoundationModels) && compiler(>=6.2)
+        if #available(iOS 26.4, *),
+           translationBackend.effective(appleReady: appleTranslationReady) == .apple,
+           let apple = appleTranslator as? AppleLocalTranslation {
+            do {
+                let translated = try await apple.translate(text, source: source)
+                if translationBackend == .apple { translationBackendStatus = "苹果翻译 · 请求高保真" }
+                return (translated, .apple)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if translationBackend == .apple {
+                    appleTranslationReady = false
+                    translationBackendStatus = "苹果本机翻译未能完成，已回退 Google 离线"
+                }
+            }
+        }
+        #endif
+        let result: String = try await withCheckedThrowingContinuation { (c: CheckedContinuation<String, Error>) in
+            google.translate(text) { output, error in
+                if let output { c.resume(returning: output) }
+                else { c.resume(throwing: error ?? LocalError.message("未生成译文")) }
+            }
+        }
+        return (result, .google)
     }
 
     private func holdBackgroundTime() {
@@ -890,7 +959,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         if link.isReachable {
             link.sendMessage(["session": session, "segment": caption.id, "source": caption.source,
                               "original": caption.original, "translated": caption.translated,
-                              "final": caption.final], replyHandler: nil, errorHandler: nil)
+                              "final": caption.final, "engine": (caption.engine ?? .google).rawValue], replyHandler: nil, errorHandler: nil)
         }
     }
 
@@ -919,28 +988,25 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                     if job.final, let previous, !previous.final {
                         // Don't silently lose a visible draft when the final pass recognizes nothing.
                         publishCaption(Caption(id: previous.id, source: previous.source, original: previous.original,
-                                               translated: previous.translated, final: true), session: current)
+                                               translated: previous.translated, final: true, engine: previous.engine), session: current)
                     }
                     continue
                 }
 
                 let original = CaptionScript.normalize(text, language: source)
-                let translation: String
-                if let previous, source == previous.source, original == previous.original {
+                let translation: (String, TranslationBackend)
+                let preferred = translationBackend.effective(appleReady: appleTranslationReady)
+                if let previous, source == previous.source, original == previous.original,
+                   (previous.engine ?? .google) == preferred {
                     if !job.final || previous.final { continue }
-                    translation = previous.translated
+                    translation = (previous.translated, previous.engine ?? .google)
                 } else {
-                    translation = try await withCheckedThrowingContinuation { (c: CheckedContinuation<String, Error>) in
-                        translator.translate(original) { output, error in
-                            if let output { c.resume(returning: output) }
-                            else { c.resume(throwing: error ?? LocalError.message("未生成译文")) }
-                        }
-                    }
+                    translation = try await translateUsingSelectedBackend(original, source: source, google: translator)
                 }
                 guard current == runID else { continue }
                 if !job.final && pending.hasFinal(for: job.id) { continue }
                 let caption = Caption(id: job.id, source: source, original: original,
-                                      translated: translation, final: job.final).withSimplifiedChinese()
+                                      translated: translation.0, final: job.final, engine: translation.1).withSimplifiedChinese()
                 publishCaption(caption, session: current)
             } catch {
                 if current == runID && running { status = "刚才没听清，仍在收音…" }
@@ -1094,9 +1160,9 @@ struct InterpreterApp: App {
                                     Label(model.status, systemImage: model.running ? "circle.fill" : "circle")
                                         .font(.caption).foregroundStyle(model.running ? Color.blue : Color.secondary)
                                     Spacer()
-                                    if !model.captions.isEmpty {
-                                        Text("Translated by Google").font(.caption2).foregroundStyle(.secondary)
-                                    }
+                                    Text(model.translationBackendStatus)
+                                        .font(.caption2).foregroundStyle(.secondary)
+                                        .multilineTextAlignment(.trailing)
                                 }
                             }
                             ForEach(model.captions) { caption in
@@ -1147,22 +1213,37 @@ struct InterpreterApp: App {
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) {
                             Menu {
-                                ForEach(WatchCaptionTheme.allCases) { choice in
-                                    Button {
-                                        model.selectWatchCaptionTheme(choice)
-                                    } label: {
-                                        if choice == model.watchCaptionTheme {
-                                            Label(choice.label, systemImage: "checkmark")
-                                        } else {
-                                            Text(choice.label)
+                                Section("翻译引擎") {
+                                    ForEach(TranslationBackend.allCases) { engine in
+                                        Button {
+                                            model.chooseTranslationBackend(engine)
+                                        } label: {
+                                            if engine == model.translationBackend {
+                                                Label(engine.menuLabel, systemImage: "checkmark")
+                                            } else {
+                                                Text(engine.menuLabel)
+                                            }
+                                        }
+                                    }
+                                }
+                                Section("手表字幕配色") {
+                                    ForEach(WatchCaptionTheme.allCases) { choice in
+                                        Button {
+                                            model.selectWatchCaptionTheme(choice)
+                                        } label: {
+                                            if choice == model.watchCaptionTheme {
+                                                Label(choice.label, systemImage: "checkmark")
+                                            } else {
+                                                Text(choice.label)
+                                            }
                                         }
                                     }
                                 }
                             } label: {
-                                Image(systemName: "paintpalette")
+                                Image(systemName: "slider.horizontal.3")
                             }
-                            .accessibilityLabel("手表字幕配色")
-                            .accessibilityValue(model.watchCaptionTheme.label)
+                            .accessibilityLabel("翻译与字幕设置")
+                            .accessibilityValue(model.translationBackend.menuLabel)
                         }
                         ToolbarItem(placement: .topBarTrailing) {
                             Button {
@@ -1196,6 +1277,9 @@ struct InterpreterApp: App {
                 if !caption.final {
                     Text("更新中").font(.caption2).foregroundStyle(Color.blue)
                 }
+                Spacer(minLength: 4)
+                Text((caption.engine ?? .google).attribution)
+                    .font(.caption2).foregroundStyle(.secondary)
             }
             Text(caption.original).font(.subheadline).foregroundStyle(.secondary).lineSpacing(3)
             Text(caption.translated).font(.title3.weight(.semibold)).lineSpacing(3)
