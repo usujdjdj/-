@@ -586,8 +586,23 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                             self?.speechStarted(utterance, at: ProcessInfo.processInfo.systemUptime)
                         } onFinish: { [weak self] played in
                             guard let self, self.queuedSpeech.contains(utterance) else { return }
-                            if played { self.speechEnded(utterance) }
-                            else { self.speech.speak(next.utterance) }
+                            if played {
+                                self.speechEnded(utterance)
+                            } else {
+                                // A failed PCM route should not add a startup wait
+                                // to each subsequent phrase in the same session.
+                                self.speechOutput = nil
+                                let direct = AVSpeechUtterance(string: next.utterance.speechString)
+                                direct.voice = next.utterance.voice
+                                direct.rate = next.utterance.rate
+                                direct.pitchMultiplier = next.utterance.pitchMultiplier
+                                direct.volume = next.utterance.volume
+                                direct.postUtteranceDelay = next.utterance.postUtteranceDelay
+                                let directID = ObjectIdentifier(direct)
+                                self.queuedSpeech = [directID]
+                                self.activeSpeechTiming = (directID, next.id, next.finalAt, next.queuedAt)
+                                self.speech.speak(direct)
+                            }
                         }
                     } else {
                         self.speech.speak(next.utterance)
