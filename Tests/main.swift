@@ -44,9 +44,10 @@ shortPause.observe(voiced: true, now: 10)
 shortPause.observe(voiced: false, now: 10.10)
 expect(shortPause.isQuiet(now: 10.10), "Short phrases use a shorter endpoint")
 var replay = PlaybackAudioBuffer()
-for value in 0..<90 { replay.append(Data([UInt8(value)])) }
-expect(replay.count == 64, "Retain over 2 seconds of recent playback audio in bounded memory")
-expect(replay.drain() == (26..<90).map { Data([UInt8($0)]) }, "Replay retained PCM in its original order")
+for value in 0..<250 { replay.append(Data([UInt8(value)])) }
+// Capacity must match PlaybackAudioBuffer's storage (192 packets).
+expect(replay.count == 192, "Retain over 2 seconds of recent playback audio in bounded memory")
+expect(replay.drain() == (58..<250).map { Data([UInt8($0)]) }, "Replay retained PCM in its original order")
 expect(replay.drain().isEmpty, "Never replay audio twice")
 print("Adaptive playback and audio replay checks passed")
 
@@ -193,3 +194,4 @@ do {
 expect(TranscriptTypography(lineHeight: 2).bounded.lineHeight == 1.7, "Protect the specified line-height range")
 layoutDefaults.removePersistentDomain(forName: domain)
 print("Typography persistence, selection, validation and deletion checks passed")
+
