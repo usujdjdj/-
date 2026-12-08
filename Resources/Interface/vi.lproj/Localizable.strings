@@ -1,8 +1,6 @@
 "%@ · %lld 条字幕" = "%1$@ · Phụ đề: %2$lld";
 "%@ · 高音质" = "%@ · Nâng cao";
 "%lld 条字幕" = "Phụ đề: %lld";
-"Apple Intelligence 未就绪" = "Apple Intelligence chưa sẵn sàng";
-"Apple Intelligence 未就绪，当前用 Google 离线" = "Apple Intelligence chưa sẵn sàng. Đang dùng Google ngoại tuyến.";
 "Google 离线" = "Google ngoại tuyến";
 "WhisperKit 离线" = "WhisperKit ngoại tuyến";
 "iPhone 后台时间已到，请打开手机 App 后重试" = "Đã hết thời gian chạy nền trên iPhone. Mở ứng dụng rồi thử lại.";
@@ -10,7 +8,7 @@
 "与 iPhone 的连接已中断" = "Đã mất kết nối với iPhone";
 "中文" = "Tiếng Trung";
 "中文 → 越南语" = "Tiếng Trung → Tiếng Việt";
-"中文 ↔ Tiếng Việt" = "Tiếng Trung ↔ Tiếng Việt";
+"目前仅支持中文 ↔ 越南语" = "Hiện chỉ hỗ trợ tiếng Trung ↔ tiếng Việt";
 "中文包" = "Gói tiếng Trung";
 "中文语音不可用" = "Giọng tiếng Trung không khả dụng";
 "从手表开始一场同传。生成的定稿字幕会自动保存在这里。" = "Bắt đầu phiên dịch trên đồng hồ. Phụ đề đã hoàn tất sẽ tự động lưu tại đây.";
@@ -126,7 +124,6 @@
 "舒缓" = "Chậm";
 "苹果中越模型未就绪，当前用 Google 离线" = "Mô hình tiếng Trung và tiếng Việt của Apple chưa sẵn sàng. Đang dùng Google ngoại tuyến.";
 "苹果本机优先" = "Ưu tiên Apple trên thiết bị";
-"苹果本机翻译未能完成，已回退 Google 离线" = "Dịch Apple trên thiết bị thất bại. Đã chuyển sang Google ngoại tuyến.";
 "苹果离线模型尚未安装" = "Chưa cài mô hình ngoại tuyến của Apple";
 "苹果翻译" = "Dịch Apple";
 "苹果翻译 · 请求高保真" = "Dịch Apple · Đã yêu cầu chất lượng cao";

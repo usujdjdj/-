@@ -1,8 +1,6 @@
 "%@ · %lld 条字幕" = "%1$@ · Captions: %2$lld";
 "%@ · 高音质" = "%@ · Enhanced";
 "%lld 条字幕" = "Captions: %lld";
-"Apple Intelligence 未就绪" = "Apple Intelligence is unavailable";
-"Apple Intelligence 未就绪，当前用 Google 离线" = "Apple Intelligence is unavailable. Using Google Offline.";
 "Google 离线" = "Google Offline";
 "WhisperKit 离线" = "WhisperKit Offline";
 "iPhone 后台时间已到，请打开手机 App 后重试" = "iPhone background time expired. Open the iPhone app and try again.";
@@ -10,7 +8,7 @@
 "与 iPhone 的连接已中断" = "Connection to iPhone was lost";
 "中文" = "Chinese";
 "中文 → 越南语" = "Chinese → Vietnamese";
-"中文 ↔ Tiếng Việt" = "Chinese ↔ Vietnamese";
+"目前仅支持中文 ↔ 越南语" = "Supports Chinese ↔ Vietnamese only";
 "中文包" = "Chinese pack";
 "中文语音不可用" = "Chinese voice unavailable";
 "从手表开始一场同传。生成的定稿字幕会自动保存在这里。" = "Start interpreting on your watch. Final captions will be saved here automatically.";
@@ -126,7 +124,6 @@
 "舒缓" = "Slow";
 "苹果中越模型未就绪，当前用 Google 离线" = "Apple’s Chinese and Vietnamese models are unavailable. Using Google Offline.";
 "苹果本机优先" = "Prefer Apple On-Device";
-"苹果本机翻译未能完成，已回退 Google 离线" = "Apple on-device translation failed. Switched to Google Offline.";
 "苹果离线模型尚未安装" = "Apple offline models are not installed";
 "苹果翻译" = "Apple Translation";
 "苹果翻译 · 请求高保真" = "Apple Translation · High Fidelity requested";

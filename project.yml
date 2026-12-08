@@ -1,6 +1,6 @@
 name: WatchInterpreter
 options:
-  developmentLanguage: zh-Hans
+  developmentLanguage: en
   deploymentTarget:
     iOS: '17.0'
     watchOS: '10.0'

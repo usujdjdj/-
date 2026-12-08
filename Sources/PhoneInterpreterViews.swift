@@ -139,7 +139,7 @@ struct PhoneInterpreterView: View {
                 .foregroundStyle(.primary)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("phone-title")
-            Text("中文 ↔ Tiếng Việt")
+            Text("目前仅支持中文 ↔ 越南语")
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

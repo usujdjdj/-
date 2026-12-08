@@ -73,8 +73,8 @@ final class InterpreterUITests: XCTestCase {
         let locales = [
             (language: "en", title: "Interpreter", settings: "Settings", history: "History", playback: "Watch playback", layout: "Caption layout", preview: "Live preview"),
             (language: "vi", title: "Phiên dịch", settings: "Cài đặt", history: "Lịch sử", playback: "Đọc bản dịch trên đồng hồ", layout: "Bố cục phụ đề", preview: "Xem trước trực tiếp"),
-            (language: "ko", title: "통역", settings: "설정", history: "기록", playback: "Apple Watch 음성 재생", layout: "자막 레이아웃", preview: "실시간 미리보기"),
-            (language: "ru", title: "Переводчик", settings: "Настройки", history: "История", playback: "Озвучивание на часах", layout: "Оформление субтитров", preview: "Предпросмотр"),
+            (language: "ko", title: "Interpreter", settings: "Settings", history: "History", playback: "Watch playback", layout: "Caption layout", preview: "Live preview"),
+            (language: "ru", title: "Interpreter", settings: "Settings", history: "History", playback: "Watch playback", layout: "Caption layout", preview: "Live preview"),
         ]
 
         for locale in locales {
@@ -83,6 +83,8 @@ final class InterpreterUITests: XCTestCase {
             let heading = app.staticTexts["phone-title"]
             XCTAssertTrue(heading.waitForExistence(timeout: 12), locale.language)
             XCTAssertEqual(heading.label, locale.title)
+            let languageScope = locale.language == "vi" ? "Hiện chỉ hỗ trợ tiếng Trung ↔ tiếng Việt" : "Supports Chinese ↔ Vietnamese only"
+            XCTAssertTrue(app.staticTexts[languageScope].exists)
             XCTAssertEqual(app.buttons["history"].label, locale.history)
             XCTAssertEqual(app.buttons["watch-playback"].label, locale.playback)
             app.buttons["history"].tap()

@@ -21,6 +21,8 @@ struct PhoneInterpreterSettings: View {
                         Label("手表播报", systemImage: "speaker.wave.2")
                     }
                     .accessibilityIdentifier("settings-playback")
+                } header: {
+                    Text("目前仅支持中文 ↔ 越南语")
                 } footer: {
                     Text("关闭播报后，手表仍会显示译文。")
                 }

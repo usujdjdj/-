@@ -52,10 +52,12 @@ workflows:
           done
           for bundle in Payload/Interpreter.app Payload/Interpreter.app/Watch/InterpreterWatch.app Payload/Interpreter.app/Watch/InterpreterWatch.app/PlugIns/InterpreterWatchShortcut.appex; do
             test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "staging/$bundle/Info.plist")" = UniVoice
-            for locale in zh-Hans en vi ko ru; do
+            for locale in zh-Hans en vi; do
               test -s "staging/$bundle/$locale.lproj/Localizable.strings"
               test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "staging/$bundle/$locale.lproj/InfoPlist.strings")" = UniVoice
             done
+            test ! -d "staging/$bundle/ko.lproj"
+            test ! -d "staging/$bundle/ru.lproj"
           done
           cd staging
           zip -qry ../WatchInterpreter-unsigned.ipa Payload
