@@ -25,9 +25,17 @@ struct InterpreterShortcutView: View {
                 Label("中越同传", systemImage: "waveform")
             case .accessoryRectangular:
                 VStack(alignment: .leading, spacing: 3) {
-                    Label("中越同传", systemImage: "waveform").font(.headline)
-                    Text("打开同传").font(.caption2).foregroundStyle(.secondary)
+                    Label("中越同传", systemImage: "waveform")
+                        .font(.headline.weight(.semibold))
+                        .widgetAccentable()
+                    Text("中文 ↔ Tiếng Việt")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .accessibilityElement(children: .combine)
+                .accessibilityHint("打开中越同传")
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             default:
                 ZStack {

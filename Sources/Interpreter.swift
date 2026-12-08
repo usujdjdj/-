@@ -139,6 +139,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private var activeSpeechTiming: (utterance: ObjectIdentifier, segment: Int, finalAt: TimeInterval?, receivedAt: TimeInterval)?
 
     @Published var starting = false
+    @Published private(set) var microphonePermissionDenied = false
+    @Published private(set) var checkingPhoneConnection = false
     @Published private(set) var lastFinalCaption: Caption?
     @Published private(set) var liveWatchCaption: Caption?
 
@@ -152,7 +154,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         guard phoneProbeID == nil else { return }
         let nonce = UUID().uuidString
         phoneProbeID = nonce
-        status = "正在检测手机…"
+        checkingPhoneConnection = true
+        if !microphonePermissionDenied { status = "正在检测手机…" }
         phoneProbeTimeout = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
             self?.finishPhoneProbe(nonce, success: false)
@@ -167,6 +170,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     private func clearPhoneProbe() {
         phoneProbeID = nil
+        checkingPhoneConnection = false
         phoneProbeTimeout?.cancel()
         phoneProbeTimeout = nil
     }
@@ -207,6 +211,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
         let hasPermission = await AVAudioApplication.requestRecordPermission()
         guard startAttemptID == id else { return }
+        microphonePermissionDenied = !hasPermission
         guard hasPermission else {
             status = "请在设置中允许麦克风"; return
         }
@@ -568,6 +573,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     }
     #else
     @Published var preparing = false
+    @Published private(set) var preparationIssue: OfflinePreparationIssue?
     @Published private(set) var modelProgress: Double?
     @Published var foreground = false
     @Published private(set) var watchPlaybackEnabled = UserDefaults.standard.object(forKey: "watchPlaybackEnabled") as? Bool ?? true
@@ -577,6 +583,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     ) ?? .apple
     @Published private(set) var speechBackendStatus = "苹果识别待检查"
     @Published private(set) var appleSpeechNeedsPermission = false
+    @Published private(set) var appleSpeechPermissionDenied = false
     private let recognition = LiveSpeechPipeline()
     @Published private(set) var translationBackend = TranslationBackend(
         rawValue: UserDefaults.standard.string(forKey: "translationBackend") ?? ""
@@ -612,7 +619,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private var watchdog: Task<Void, Never>?
     private var previousIdleTimerSetting: Bool?
     @Published private(set) var history: [SavedConversation] = []
-    private var historyLoaded = false
+    @Published private(set) var historyLoaded = false
     private var historyPending = false
     private var historyWriteInFlight = false
     private var historyRevision = 0
@@ -685,6 +692,12 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         } catch { historyError = true }
     }
 
+    func retryHistoryAccess() {
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
+        historyError = false
+        saveHistoryIfUnlocked()
+    }
+
     func setForeground(_ value: Bool) {
         foreground = value
         if value {
@@ -716,6 +729,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     private func refreshSpeechBackendStatus() {
         appleSpeechNeedsPermission = speechBackend == .apple && AppleOfflineSpeech.authorization == .notDetermined
+        appleSpeechPermissionDenied = speechBackend == .apple && AppleOfflineSpeech.authorization == .denied
         guard speechBackend == .apple else { speechBackendStatus = "识别：WhisperKit 离线"; return }
         guard AppleOfflineSpeech.authorization == .authorized else {
             speechBackendStatus = appleSpeechNeedsPermission
@@ -842,6 +856,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     func prepare(allowDownload: Bool = true) async {
         guard !preparing && !ready else { return }
         preparing = true
+        preparationIssue = nil
         modelProgress = nil
         cachedModelFailed = false
         if !allowDownload && !foreground { holdBackgroundTime() }
@@ -862,6 +877,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                 let missing = [(cached == nil, "语音模型"), (!hasChinese, "中文包"), (!hasVietnamese, "越南语包")]
                     .filter { $0.0 }.map { $0.1 }.joined(separator: "、")
                 cachedModelFailed = true
+                preparationIssue = .missing
                 status = "缺少\(missing)，请在 iPhone 上用 Wi-Fi 下载"
                 modelIssue = status
                 return
@@ -901,6 +917,15 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             status = "离线模型已就绪"
         } catch {
             cachedModelFailed = true
+            let failure = error as NSError
+            let nested = failure.userInfo[NSUnderlyingErrorKey] as? NSError
+            let networkErrors = [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost,
+                                 NSURLErrorCannotConnectToHost, NSURLErrorCannotFindHost,
+                                 NSURLErrorTimedOut, NSURLErrorDNSLookupFailed]
+            let isNetworkFailure = [failure, nested].compactMap { $0 }.contains {
+                $0.domain == NSURLErrorDomain && networkErrors.contains($0.code)
+            }
+            preparationIssue = isNetworkFailure ? .network : .unavailable
             status = allowDownload ? "模型准备失败，请检查网络和存储空间后重试" : "本机模型未能加载，请在 iPhone 上点重试"
             modelIssue = status
         }
@@ -1241,429 +1266,29 @@ enum LocalError: LocalizedError {
 struct InterpreterApp: App {
     @StateObject private var model = Interpreter()
     @Environment(\.scenePhase) private var phase
-    #if os(watchOS)
-    @Environment(\.isLuminanceReduced) private var luminanceReduced
-    @Environment(\.redactionReasons) private var redactionReasons
-    @State private var watchControlsHidden = false
-    @AppStorage("watchControlsRevealHintSeen") private var watchControlsRevealHintSeen = false
-    @State private var watchVoiceSettingsPresented = false
-    #else
-    @State private var followLiveCaptions = true
-    #endif
+
     var body: some Scene {
         WindowGroup {
             #if os(watchOS)
-            Group {
-            if luminanceReduced && model.running {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("同传中", systemImage: "waveform")
-                        .font(.caption2.weight(.medium))
-                    if !redactionReasons.contains(.privacy),
-                       let caption = model.liveWatchCaption ?? model.lastFinalCaption {
-                        Text(caption.translated.isEmpty ? caption.original : caption.translated)
-                            .font(.headline.weight(.semibold))
-                            .lineLimit(5)
-                            .privacySensitive()
-                    } else {
-                        Text("抬腕查看字幕").font(.footnote)
-                    }
+            WatchInterpreterView(model: model)
+                .onChange(of: phase, initial: true) { _, value in
+                    if value == .active { model.refreshPhoneConnection() }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                .padding(.horizontal, 10)
-            } else {
-                VStack(spacing: 0) {
-                    if model.running && !watchControlsHidden { watchSessionHeader }
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 8) {
-                                if !model.running { watchStatus }
-                                if model.captions.isEmpty {
-                                    Text(model.running ? "正在听…" : "中越同传").font(.headline)
-                                }
-                                if !model.running {
-                                    Button {
-                                        model.refreshInstalledSpeechVoices()
-                                        watchVoiceSettingsPresented = true
-                                    } label: {
-                                        Label("播报声音", systemImage: "waveform").font(.caption)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .foregroundStyle(.secondary)
-                                    .disabled(model.starting)
-                                }
-                                ForEach(model.captions) { caption in
-                                    watchCaption(caption, latest: caption.id == model.captions.last?.id)
-                                }
-                                Color.clear.frame(height: 1)
-                                    .accessibilityHidden(true)
-                                    .id("watch-live-bottom")
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 6)
-                        }
-                        .contentShape(Rectangle())
-                        .simultaneousGesture(TapGesture().onEnded {
-                            if watchControlsHidden { revealWatchControls() }
-                        })
-                        .accessibilityAction(named: Text("显示同传控件")) { revealWatchControls() }
-                        // Follow content changes, including when one draft grows
-                        // under the same ID, rather than following only new rows.
-                        .task(id: model.captions.last) {
-                            guard model.running, model.captions.last != nil else { return }
-                            do { try await Task.sleep(for: .milliseconds(35)) } catch { return }
-                            guard model.running, !Task.isCancelled else { return }
-                            proxy.scrollTo("watch-live-bottom", anchor: .bottom)
-                        }
-                    }
-
-                    if !model.running {
-                        watchControl(running: false).frame(maxWidth: .infinity)
-                    } else if watchControlsHidden && !watchControlsRevealHintSeen {
-                        Button("轻点字幕显示控制") { revealWatchControls() }
-                            .font(.caption2)
-                            .buttonStyle(.plain)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            }
-            .onChange(of: model.running, initial: true) { _, running in
-                watchControlsHidden = running
-            }
-            .onChange(of: phase, initial: true) { _, value in
-                if value == .active { model.refreshPhoneConnection() }
-            }
-            .sheet(isPresented: $watchVoiceSettingsPresented) {
-                WatchVoiceSettings(model: model)
-            }
             #else
-            NavigationStack {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 14) {
-                            Label(model.reachable ? "手表已连接" : "等待手表连接", systemImage: "applewatch")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                            if !model.ready {
-                                Text(model.status).font(.body)
-                                if model.preparing {
-                                    if let progress = model.modelProgress {
-                                        ProgressView(value: progress) {
-                                            Text("\(Int(progress * 100))%")
-                                        }
-                                    } else { ProgressView() }
-                                } else {
-                                    Button("准备或重试") { Task { await model.prepare() } }
-                                        .buttonStyle(.borderedProminent)
-                                    Text("已有模型会自动加载。缺少的模型才需要 Wi‑Fi 下载。")
-                                        .font(.footnote).foregroundStyle(.secondary)
-                                }
-                            } else if model.captions.isEmpty {
-                                Text(model.running ? "正在听…" : "在手表上点「开始同传」")
-                                    .font(.title3.weight(.medium))
-                                Text("试用时请保持手机 App 打开。")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                            }
-                            if model.ready {
-                                HStack {
-                                    Label(model.status, systemImage: model.running ? "circle.fill" : "circle")
-                                        .font(.caption).foregroundStyle(model.running ? Color.blue : Color.secondary)
-                                    Spacer()
-                                    Text(model.translationBackendStatus)
-                                        .font(.caption2).foregroundStyle(.secondary)
-                                        .multilineTextAlignment(.trailing)
-                                }
-                            }
-                            Text(model.speechBackendStatus).font(.caption2).foregroundStyle(.secondary)
-                            if model.appleSpeechNeedsPermission {
-                                Button("启用苹果离线语音识别") { Task { await model.enableAppleSpeech() } }
-                                    .buttonStyle(.bordered)
-                            }
-                            ForEach(model.captions) { caption in
-                                iphoneCaption(caption, latest: caption.id == model.captions.last?.id)
-                            }
-                            Color.clear
-                                .frame(height: 1)
-                                .accessibilityHidden(true)
-                                .id("iphone-live-bottom")
-                        }
-                        .frame(maxWidth: 620, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                    }
-                    .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { gesture in
-                        if !model.captions.isEmpty && gesture.translation.height > 12 &&
-                            gesture.translation.height > abs(gesture.translation.width) {
-                            followLiveCaptions = false
-                        }
-                    })
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        if !followLiveCaptions && !model.captions.isEmpty {
-                            Button {
-                                followLiveCaptions = true
-                                withAnimation(.easeOut(duration: 0.18)) {
-                                    proxy.scrollTo("iphone-live-bottom", anchor: .bottom)
-                                }
-                            } label: {
-                                Label("回到最新", systemImage: "arrow.down")
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .padding(.vertical, 5)
-                            .frame(maxWidth: .infinity)
-                        }
-                    }
-                    .onChange(of: model.running) { _, running in
-                        if running { followLiveCaptions = true }
-                    }
-                    .task(id: model.captions.last) {
-                        guard model.captions.last != nil, followLiveCaptions else { return }
-                        do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
-                        guard followLiveCaptions, !Task.isCancelled else { return }
-                        withAnimation(.easeOut(duration: 0.18)) {
-                            proxy.scrollTo("iphone-live-bottom", anchor: .bottom)
-                        }
-                    }
-                    .navigationTitle("实时字幕")
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Menu {
-                                Section("语音识别") {
-                                    ForEach(SpeechRecognitionChoice.allCases, id: \.rawValue) { choice in
-                                        Button {
-                                            model.chooseSpeechBackend(choice)
-                                        } label: {
-                                            if choice == model.speechBackend {
-                                                Label(choice.label, systemImage: "checkmark")
-                                            } else {
-                                                Text(choice.label)
-                                            }
-                                        }
-                                    }
-                                }
-                                Section("翻译引擎") {
-                                    ForEach(TranslationBackend.allCases) { engine in
-                                        Button {
-                                            model.chooseTranslationBackend(engine)
-                                        } label: {
-                                            if engine == model.translationBackend {
-                                                Label(engine.menuLabel, systemImage: "checkmark")
-                                            } else {
-                                                Text(engine.menuLabel)
-                                            }
-                                        }
-                                    }
-                                }
-                                Section("手表字幕配色") {
-                                    ForEach(WatchCaptionTheme.allCases) { choice in
-                                        Button {
-                                            model.selectWatchCaptionTheme(choice)
-                                        } label: {
-                                            if choice == model.watchCaptionTheme {
-                                                Label(choice.label, systemImage: "checkmark")
-                                            } else {
-                                                Text(choice.label)
-                                            }
-                                        }
-                                    }
-                                }
-                            } label: {
-                                Image(systemName: "slider.horizontal.3")
-                            }
-                            .accessibilityLabel("翻译与字幕设置")
-                            .accessibilityValue(model.translationBackend.menuLabel)
-                        }
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button {
-                                model.toggleWatchPlayback()
-                            } label: {
-                                Image(systemName: model.watchPlaybackEnabled ? "speaker.wave.2" : "speaker.slash")
-                            }
-                            .accessibilityLabel("手表播报")
-                            .accessibilityValue(model.watchPlaybackEnabled ? "已开启" : "已关闭")
-                        }
-                        ToolbarItem(placement: .topBarTrailing) {
-                            NavigationLink("历史记录") { ConversationHistory(model: model) }
-                        }
-                    }
+            PhoneInterpreterView(model: model)
+                .preferredColorScheme(.light)
+                .onChange(of: phase, initial: true) { _, value in
+                    model.setForeground(value == .active)
                 }
-            }
-            .onChange(of: phase, initial: true) { _, value in model.setForeground(value == .active) }
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
-                model.saveHistoryIfUnlocked()
-            }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+                    model.saveHistoryIfUnlocked()
+                }
             #endif
         }
     }
-
-    #if os(iOS)
-    private func iphoneCaption(_ caption: Caption, latest: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(caption.source == "zh" ? "中文 → 越南语" : "越南语 → 中文")
-                    .font(.caption).foregroundStyle(.secondary)
-                if !caption.final {
-                    Text("更新中").font(.caption2).foregroundStyle(Color.blue)
-                }
-                Spacer(minLength: 4)
-                if let engine = caption.engine {
-                    Text(engine.attribution).font(.caption2).foregroundStyle(.secondary)
-                }
-            }
-            Text(caption.original).font(.subheadline).foregroundStyle(.secondary).lineSpacing(3)
-            Text(caption.translated).font(.title3.weight(.semibold)).lineSpacing(3)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(13)
-        .background(latest ? Color.blue.opacity(0.08) : Color(uiColor: .secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 13))
-        .accessibilityElement(children: .combine)
-    }
-    #endif
-
-    #if os(watchOS)
-    private var watchStatus: some View {
-        Label(model.status, systemImage: model.running ? "circle.fill" : "waveform")
-            .font(.caption2)
-            .foregroundStyle(model.running ? Color.blue : Color.secondary)
-    }
-
-    private func revealWatchControls() {
-        watchControlsHidden = false
-        watchControlsRevealHintSeen = true
-    }
-
-    private var watchSessionHeader: some View {
-        HStack(alignment: .top, spacing: 4) {
-            Button {
-                watchControlsHidden = true
-            } label: {
-                watchStatus.lineLimit(2).padding(.top, 6)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("隐藏控制，不会停止同传；再轻点字幕恢复")
-            watchControl(running: true)
-        }
-        .padding(.horizontal, 6)
-    }
-
-    private func watchCaption(_ caption: Caption, latest: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(caption.original)
-                .font(.caption2)
-                .foregroundStyle(latest ? model.watchCaptionTheme.sourceText : Color.secondary)
-                .lineLimit(latest ? nil : 2)
-            Text(caption.translated)
-                .font(latest ? .title3.weight(.semibold) : .footnote.weight(.medium))
-                .foregroundStyle(latest ? model.watchCaptionTheme.mainText : Color.secondary)
-                .lineLimit(latest ? nil : 3)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 5)
-        .padding(.horizontal, 7)
-        .background(latest ? model.watchCaptionTheme.card : Color.clear, in: RoundedRectangle(cornerRadius: 9))
-        .privacySensitive()
-    }
-
-    private func watchControl(running: Bool) -> some View {
-        Button {
-            Task { await model.toggle() }
-        } label: {
-            Label(running ? "停止" : model.starting ? "取消" : "开始同传",
-                  systemImage: running || model.starting ? "stop.fill" : "mic.fill")
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 5)
-                .foregroundStyle(running ? Color.primary : Color.blue)
-                .background((running ? Color.gray : Color.blue).opacity(0.22), in: Capsule())
-                .padding(.top, running ? 2 : 0)
-                .frame(minWidth: 44, minHeight: 44, alignment: running ? .top : .center)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-    #endif
 }
 
 #if os(watchOS)
-struct WatchVoiceSettings: View {
-    @ObservedObject var model: Interpreter
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if let status = model.speechPreviewStatus {
-                    Text(status).font(.caption2).foregroundStyle(.secondary)
-                }
-
-                Section("语速") {
-                    ForEach(WatchSpeechRate.allCases) { rate in
-                        choiceRow(rate.label, selected: model.watchVoiceRate == rate) {
-                            model.chooseWatchSpeechRate(rate)
-                        }
-                    }
-                }
-
-                Section("音高") {
-                    ForEach(WatchSpeechPitch.allCases) { pitch in
-                        choiceRow(pitch.label, selected: model.watchVoicePitch == pitch) {
-                            model.chooseWatchSpeechPitch(pitch)
-                        }
-                    }
-                }
-
-                ForEach(WatchSpeechLanguage.allCases) { language in
-                    Section(language.title) {
-                        let voices = model.watchVoiceOptions(language)
-                        let saved = model.watchVoiceChoices[language.rawValue] ?? ""
-                        let selected = voices.contains { $0.identifier == saved } ? saved : ""
-                        Text("当前：" + model.watchVoiceName(language))
-                            .font(.caption2).foregroundStyle(.secondary)
-                        Button {
-                            model.previewWatchVoice(language)
-                        } label: {
-                            Label("试听" + language.title, systemImage: "play.fill")
-                        }
-                        choiceRow("自动选择", selected: selected.isEmpty) {
-                            model.chooseWatchVoice("", language: language)
-                            model.previewWatchVoice(language)
-                        }
-                        if voices.count < 2 {
-                            Text("可选音色少，可在上面调音高和语速。").font(.caption2)
-                        }
-                        ForEach(voices, id: \.identifier) { voice in
-                            choiceRow(voice.name + (voice.quality.rawValue > 1 ? " · 高音质" : ""), selected: selected == voice.identifier) {
-                                model.chooseWatchVoice(voice.identifier, language: language)
-                                model.previewWatchVoice(language)
-                            }
-                        }
-                    }
-                }
-            }
-            .navigationTitle("播报声音")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
-            .onDisappear { model.stopWatchVoicePreview() }
-        }
-    }
-
-    private func choiceRow(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Text(title)
-                Spacer(minLength: 4)
-                if selected { Image(systemName: "checkmark").foregroundStyle(Color.blue) }
-            }
-        }
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
 extension Interpreter: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
@@ -1732,58 +1357,4 @@ enum ConversationStore {
     }
 }
 
-struct ConversationHistory: View {
-    @ObservedObject var model: Interpreter
-
-    var body: some View {
-        List {
-            Section {
-                if model.history.isEmpty {
-                    Text("还没有同传记录").foregroundStyle(.secondary)
-                }
-                ForEach(model.history) { conversation in
-                    NavigationLink {
-                        ConversationDetail(model: model, id: conversation.id)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(conversation.startedAt.formatted(date: .abbreviated, time: .shortened))
-                                .font(.subheadline).foregroundStyle(.secondary)
-                            Text(conversation.lines.first?.original ?? "中越同传").lineLimit(1)
-                        }
-                    }
-                }
-                .onDelete(perform: model.deleteHistory)
-            } footer: {
-                Text("每场自动保存定稿的双语字幕。仅存在这台 iPhone，可左滑删除。不保存录音。")
-            }
-            if model.historyError {
-                Text("历史记录未能写入，请检查可用空间。").foregroundStyle(.orange)
-            }
-        }
-        .navigationTitle("历史记录")
-    }
-}
-
-struct ConversationDetail: View {
-    @ObservedObject var model: Interpreter
-    let id: String
-
-    var body: some View {
-        List {
-            if let conversation = model.history.first(where: { $0.id == id }) {
-                ForEach(conversation.lines) { line in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(line.source == "zh" ? "中文 → 越南语" : "越南语 → 中文")
-                            .font(.caption2).foregroundStyle(.secondary)
-                        Text(line.original).foregroundStyle(.secondary)
-                        Text(line.translated).fontWeight(.semibold)
-                    }
-                    .padding(.vertical, 3)
-                    .textSelection(.enabled)
-                }
-            }
-        }
-        .navigationTitle("同传记录")
-    }
-}
 #endif
