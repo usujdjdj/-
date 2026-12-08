@@ -9,7 +9,10 @@ final class PacketSender: @unchecked Sendable {
     private let header: Data
     private let converter: AVAudioConverter
     private let target: AVAudioFormat
+    private let voiceProcessing: Bool
     private var packet = Data()
+    private var buffering = false
+    private var playbackAudio = PlaybackAudioBuffer()
     private var startupAudio = StartupAudioBuffer()
     private var voiceDetector = SpeechActivityDetector()
     private let forwardLock = NSLock()
@@ -27,11 +30,12 @@ final class PacketSender: @unchecked Sendable {
         return forwarding
     }
 
-    init(session: WCSession, id: String, converter: AVAudioConverter, target: AVAudioFormat) {
+    init(session: WCSession, id: String, converter: AVAudioConverter, target: AVAudioFormat, voiceProcessing: Bool) {
         self.session = session
         self.header = Data(id.utf8)
         self.converter = converter
         self.target = target
+        self.voiceProcessing = voiceProcessing
     }
 
     func accept(_ buffer: AVAudioPCMBuffer, gate: WatchPlaybackGate) {
@@ -50,86 +54,98 @@ final class PacketSender: @unchecked Sendable {
         guard length > 0 else { return }
         // Use 50-ms peaks so a trailing syllable is not averaged out across the tap.
         var voiced = false
-        if gate.shouldMeasureInput {
-            for start in stride(from: 0, to: length, by: 800) {
-                let end = min(start + 800, length)
-                var power: Float = 0
-                for i in start..<end {
-                    if floats[i].isFinite { power += floats[i] * floats[i] }
-                }
-                voiced = voiceDetector.observe(power: power / Float(end - start)) || voiced
+        for start in stride(from: 0, to: length, by: 800) {
+            let end = min(start + 800, length)
+            var power: Float = 0
+            for i in start..<end {
+                if floats[i].isFinite { power += floats[i] * floats[i] }
             }
+            voiced = voiceDetector.observe(power: power / Float(end - start)) || voiced
         }
-        let forwardMic = gate.observeAndShouldForward(voiced: voiced)
-        // Send silence while the Watch is speaking so it never retranscribes its own translation.
+        let playing = gate.observe(voiced: voiced)
+        let keepForReplay = playing && !voiceProcessing
+        if keepForReplay != buffering {
+            flushPacket()
+            if !keepForReplay {
+                for recorded in playbackAudio.drain() { forward(recorded) }
+            }
+            buffering = keepForReplay
+        }
         let pcm = (0..<length).map { i in
-            let value = forwardMic && floats[i].isFinite ? max(-1, min(1, floats[i])) : 0
+            let value = floats[i].isFinite ? max(-1, min(1, floats[i])) : 0
             return Int16(value * 32767).littleEndian
         }
         packet.append(pcm.withUnsafeBytes { Data($0) })
-        // ~250 ms at 16 kHz mono Int16. No cloud, no temporary audio files.
-        if packet.count >= 8000 {
-            var message = header
-            message.append(packet)
-            packet.removeAll(keepingCapacity: true)
-            if !canForward {
-                startupAudio.keepWhileStarting(message)
-            } else if session.isReachable {
-                for outgoing in startupAudio.drain(with: message) {
-                    session.sendMessageData(outgoing, replyHandler: nil, errorHandler: nil)
-                }
-            } else {
-                startupAudio.discard()
+        if packet.count >= 3200 { flushPacket() }
+    }
+
+    private func flushPacket() {
+        guard !packet.isEmpty else { return }
+        if buffering {
+            playbackAudio.append(packet)
+            // Keep the phone connection and endpoint detector alive during
+            // playback. The captured PCM comes next, before any new live PCM.
+            forward(Data(count: packet.count))
+        } else {
+            forward(packet)
+        }
+        packet.removeAll(keepingCapacity: true)
+    }
+
+    private func forward(_ audio: Data) {
+        var message = header
+        message.append(audio)
+        if !canForward {
+            startupAudio.keepWhileStarting(message)
+        } else if session.isReachable {
+            for outgoing in startupAudio.drain(with: message) {
+                session.sendMessageData(outgoing, replyHandler: nil, errorHandler: nil)
             }
+        } else {
+            startupAudio.discard()
         }
     }
 }
 
 final class WatchPlaybackGate: @unchecked Sendable {
     private let lock = NSLock()
-    private var muted = false
-    private var releaseAfter: TimeInterval = 0
+    private let debounce: TimeInterval
+    private var playing = false
+    private var pauseWindow: SpeechPauseWindow
 
-    private var pauseWindow = SpeechPauseWindow()
-
-    var shouldMeasureInput: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return !muted && ProcessInfo.processInfo.systemUptime >= releaseAfter
+    init(debounce: TimeInterval = UserDefaults.standard.object(forKey: "watchSpeechEndpointDebounce") as? Double
+         ?? SpeechPauseWindow.defaultDebounce) {
+        self.debounce = debounce
+        pauseWindow = SpeechPauseWindow(debounce: debounce)
     }
 
-    func observeAndShouldForward(voiced: Bool) -> Bool {
+    func observe(voiced: Bool) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        let now = ProcessInfo.processInfo.systemUptime
-        guard !muted, now >= releaseAfter else { return false }
-        pauseWindow.observe(voiced: voiced, now: now)
-        return true
+        if !playing { pauseWindow.observe(voiced: voiced, now: ProcessInfo.processInfo.systemUptime) }
+        return playing
     }
 
     func tryBeginPlayback() -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        let now = ProcessInfo.processInfo.systemUptime
-        guard !muted, now >= releaseAfter, pauseWindow.isQuiet(now: now) else { return false }
-        muted = true
+        guard !playing, pauseWindow.isQuiet(now: ProcessInfo.processInfo.systemUptime) else { return false }
+        playing = true
         return true
     }
 
     func finishPlayback() {
         lock.lock()
         defer { lock.unlock() }
-        muted = false
-        pauseWindow = SpeechPauseWindow()
-        releaseAfter = ProcessInfo.processInfo.systemUptime + 0.25
+        playing = false
+        pauseWindow = SpeechPauseWindow(debounce: debounce)
     }
 
     func reset() {
         lock.lock()
         defer { lock.unlock() }
-        muted = false
-        releaseAfter = 0
-        pauseWindow = SpeechPauseWindow()
+        playing = false
+        pauseWindow = SpeechPauseWindow(debounce: debounce)
     }
 }
 #endif

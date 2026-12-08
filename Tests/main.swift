@@ -31,17 +31,24 @@ print("Phrase assembler checks passed")
 
 var pause = SpeechPauseWindow()
 expect(!pause.isQuiet(now: 10), "No mic samples must not trigger playback")
-for tick in 0...7 { pause.observe(voiced: false, now: Double(tick) / 10) }
-expect(!pause.isQuiet(now: 0.7), "A short pause cannot trigger playback")
-pause.observe(voiced: true, now: 0.8)
-for tick in 9...19 { pause.observe(voiced: false, now: Double(tick) / 10) }
-expect(!pause.isQuiet(now: 1.9), "A syllable must reset the pause timer")
-for tick in 20...22 { pause.observe(voiced: false, now: Double(tick) / 10) }
-expect(pause.isQuiet(now: 2.2), "A full observed pause releases queued playback")
+for tick in 0...20 { pause.observe(voiced: true, now: Double(tick) / 10) }
+pause.observe(voiced: false, now: 2.10)
+expect(!pause.isQuiet(now: 2.10), "Speech must not be interrupted immediately")
+pause.observe(voiced: false, now: 2.26)
+expect(pause.isQuiet(now: 2.26), "A sustained utterance can play within 300 ms of quiet")
 expect(!pause.isQuiet(now: 3), "Stale microphone activity must not trigger playback")
 pause.observe(voiced: false, now: 3.0)
 expect(!pause.isQuiet(now: 3), "An audio gap must reset the pause timer")
-print("Playback pause checks passed")
+var shortPause = SpeechPauseWindow(debounce: 0.15)
+shortPause.observe(voiced: true, now: 10)
+shortPause.observe(voiced: false, now: 10.10)
+expect(shortPause.isQuiet(now: 10.10), "Short phrases use a shorter endpoint")
+var replay = PlaybackAudioBuffer()
+for value in 0..<90 { replay.append(Data([UInt8(value)])) }
+expect(replay.count == 64, "Retain over 2 seconds of recent playback audio in bounded memory")
+expect(replay.drain() == (26..<90).map { Data([UInt8($0)]) }, "Replay retained PCM in its original order")
+expect(replay.drain().isEmpty, "Never replay audio twice")
+print("Adaptive playback and audio replay checks passed")
 
 expect(CaptionScript.normalize("繁體中文，翻譯語音", language: "zh") == "繁体中文，翻译语音", "Chinese captions must use simplified characters")
 expect(CaptionScript.normalize("Hôm nay là thứ mấy?", language: "vi") == "Hôm nay là thứ mấy?", "Vietnamese accents must not change")
@@ -71,14 +78,27 @@ warm.discard()
 expect(warm.count == 0, "Discard removes startup audio")
 print("Quiet speech and startup buffering checks passed")
 
-var speechWork = PhraseWorkQueue()
-expect(speechWork.enqueue(PhraseJob(id: 0, samples: [0.1], final: false)), "Accept initial draft")
-expect(speechWork.enqueue(PhraseJob(id: 0, samples: [0.2], final: true)), "Accept final")
-expect(speechWork.enqueue(PhraseJob(id: 1, samples: [0.3], final: false)), "Accept next draft")
-expect(speechWork.enqueue(PhraseJob(id: 1, samples: [0.4], final: false)), "Coalesce same phrase draft")
-expect(speechWork.popNext()?.final == true, "Final work must run before drafts")
-expect(speechWork.popNext()?.samples == [0.4], "Only the latest draft may be transcribed")
-expect(speechWork.popNext() == nil, "No stale drafts can pile up")
+let older = CaptionRevision(number: 1, final: false)
+let newer = CaptionRevision(number: 2, final: false)
+let finalRevision = CaptionRevision(number: 3, final: true)
+expect(older < newer, "Discard out-of-order draft revisions")
+expect(CaptionRevision(number: 4, final: false) < finalRevision, "A late draft cannot replace a final")
+expect(!(finalRevision < finalRevision), "Ignore a duplicate response")
+
+var stream = PhraseAssembler()
+let first = stream.ingestStreaming(speech, receivedAt: 20.10)
+expect(first.contains { if case let .audio(id, samples, startedAt) = $0 {
+    return id == 0 && samples == speech && abs(startedAt - 20) < 0.001
+}; return false }, "Feed Apple from the first audio packet before it has a snapshot")
+expect(!first.contains { if case .job = $0 { return true }; return false }, "A first packet is not a complete draft")
+var streamEnd = [PhraseUpdate]()
+for tick in 1...2 { streamEnd += stream.ingestStreaming(speech, receivedAt: 20.10 + Double(tick) / 10) }
+for tick in 1...8 { streamEnd += stream.ingestStreaming(quiet, receivedAt: 20.30 + Double(tick) / 10) }
+expect(streamEnd.contains { if case let .job(job) = $0 {
+    return job.id == 0 && job.final && abs((job.endpointAt ?? 0) - 20.30) < 0.001
+}; return false }, "Measure final latency from the last voiced sample")
+print("Stream routing and caption revision checks passed")
+
 expect(WatchSpeechPitch.lower.multiplier < 1 && WatchSpeechPitch.higher.multiplier > 1, "Pitch options must differ audibly")
 
 expect(TranslationBackend.apple.effective(appleReady: false) == .google, "Requested Apple must fall back when device cannot translate")

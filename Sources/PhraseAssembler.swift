@@ -6,11 +6,20 @@ struct PhraseJob {
     let id: Int
     let samples: [Float]
     let final: Bool
+    var endpointAt: TimeInterval? = nil
+}
+
+enum PhraseUpdate {
+    case audio(id: Int, samples: [Float], startedAt: TimeInterval)
+    case job(PhraseJob)
+    case discard(id: Int)
 }
 
 struct PhraseAssembler {
     static let maxSegmentSamples = 88_000 // 5.5 seconds at 16 kHz, even with no pause.
-    private var id = 0
+    private(set) var id = 0
+    private(set) var startedAt: TimeInterval?
+    private(set) var lastVoiceAt: TimeInterval?
     private var rolling = [Float]()
     private var lead = [Float]()
     private var quietCount = 0
@@ -19,94 +28,119 @@ struct PhraseAssembler {
     private var voiceDetector = SpeechActivityDetector()
 
     mutating func ingest(_ incoming: [Float]) -> [PhraseJob] {
+        ingestStreaming(incoming, receivedAt: ProcessInfo.processInfo.systemUptime).compactMap {
+            if case let .job(job) = $0 { return job }
+            return nil
+        }
+    }
+
+    mutating func ingestStreaming(_ incoming: [Float], receivedAt: TimeInterval) -> [PhraseUpdate] {
         guard !incoming.isEmpty else { return [] }
-        var output = [PhraseJob]()
-        // Inspect shorter slices than transport packets to detect normal conversation pauses.
+        var output = [PhraseUpdate]()
+        var audio = [Float]()
         for start in stride(from: 0, to: incoming.count, by: 800) {
-            let block = incoming[start..<min(start + 800, incoming.count)]
+            let end = min(start + 800, incoming.count)
+            let block = incoming[start..<end]
             let power = block.reduce(Float(0)) { $0 + $1 * $1 } / Float(block.count)
             let voice = voiceDetector.observe(power: power)
             if rolling.isEmpty && !voice {
                 lead = Array((lead + block).suffix(4800))
                 continue
             }
+            let blockTime = receivedAt - Double(incoming.count - end) / 16_000
             if rolling.isEmpty {
+                startedAt = blockTime - Double(block.count) / 16_000
                 rolling = lead
+                audio.append(contentsOf: lead)
                 lead.removeAll(keepingCapacity: true)
             }
             rolling.append(contentsOf: block)
-            if voice { voicedCount += block.count; quietCount = 0 }
-            else { quietCount += block.count }
+            audio.append(contentsOf: block)
+            if voice {
+                voicedCount += block.count
+                quietCount = 0
+                lastVoiceAt = blockTime
+            } else {
+                quietCount += block.count
+            }
 
             if quietCount >= 12_800 || rolling.count >= Self.maxSegmentSamples {
-                if let job = finish() { output.append(job) }
+                let segment = id
+                output.append(.audio(id: segment, samples: audio, startedAt: startedAt ?? blockTime))
+                audio.removeAll(keepingCapacity: true)
+                if let job = finish() { output.append(.job(job)) }
+                else { output.append(.discard(id: segment)) }
             } else if voicedCount >= 12_800, rolling.count - lastDraft >= (lastDraft == 0 ? 14_400 : 19_200) {
+                output.append(.audio(id: id, samples: audio, startedAt: startedAt ?? blockTime))
+                audio.removeAll(keepingCapacity: true)
                 lastDraft = rolling.count
-                output.append(.init(id: id, samples: rolling, final: false))
+                output.append(.job(.init(id: id, samples: rolling, final: false)))
             }
+        }
+        if !audio.isEmpty, let startedAt {
+            output.append(.audio(id: id, samples: audio, startedAt: startedAt))
         }
         return output
     }
 
     mutating func finish() -> PhraseJob? {
-        let job = voicedCount >= 3_200 ? PhraseJob(id: id, samples: rolling, final: true) : nil
+        let job = voicedCount >= 3_200 ? PhraseJob(id: id, samples: rolling, final: true, endpointAt: lastVoiceAt) : nil
         rolling.removeAll(keepingCapacity: true)
         lead.removeAll(keepingCapacity: true)
         quietCount = 0
         voicedCount = 0
         lastDraft = 0
+        startedAt = nil
+        lastVoiceAt = nil
         id += 1
         return job
     }
 }
 
-struct PhraseWorkQueue {
-    private var finals: [PhraseJob] = []
-    private var liveDraft: PhraseJob?
-    private var latestFinalID = -1
-    private let finalLimit = 16
-
-    mutating func enqueue(_ job: PhraseJob) -> Bool {
-        if job.final {
-            if let draft = liveDraft, draft.id <= job.id { liveDraft = nil }
-            latestFinalID = max(latestFinalID, job.id)
-            guard finals.count < finalLimit else { return false }
-            finals.append(job)
-        } else if job.id > latestFinalID {
-            liveDraft = job
-        }
-        return true
-    }
-
-    func hasFinal(for id: Int) -> Bool { finals.contains { $0.id == id } }
-
-    mutating func popNext() -> PhraseJob? {
-        if !finals.isEmpty { return finals.removeFirst() }
-        let draft = liveDraft
-        liveDraft = nil
-        return draft
-    }
-
-    mutating func removeAll() {
-        finals.removeAll(keepingCapacity: true)
-        liveDraft = nil
-        latestFinalID = -1
-    }
-}
 #endif
 
+struct CaptionRevision: Comparable {
+    let number: Int
+    let final: Bool
 
-// Requires fresh, consecutive microphone reports; missing packets cannot count as a pause.
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        if lhs.final != rhs.final { return !lhs.final }
+        return lhs.number < rhs.number
+    }
+}
+
+// Very short pauses are enough after a brief utterance. Longer voiced runs
+// use the configured ceiling. Missing microphone data never signals a pause.
 struct SpeechPauseWindow {
-    static let pause: TimeInterval = 1.15
+    static let defaultDebounce: TimeInterval = 0.25
     static let maxGap: TimeInterval = 0.65
+    private let debounce: TimeInterval
     private var lastSample: TimeInterval?
+    private var lastVoice: TimeInterval?
+    private var voicedSince: TimeInterval?
     private var quietSince: TimeInterval?
+    private var requiredQuiet: TimeInterval = 0
+
+    init(debounce: TimeInterval = Self.defaultDebounce) {
+        self.debounce = debounce.isFinite ? min(0.3, max(0, debounce)) : Self.defaultDebounce
+    }
 
     mutating func observe(voiced: Bool, now: TimeInterval) {
-        if voiced { quietSince = nil }
-        else if lastSample.map({ now - $0 > Self.maxGap }) != false || quietSince == nil {
-            quietSince = now
+        let continuous = lastSample.map { now >= $0 && now - $0 <= Self.maxGap } ?? false
+        if !continuous {
+            lastVoice = nil
+            voicedSince = nil
+            quietSince = nil
+        }
+        if voiced {
+            voicedSince = voicedSince ?? now
+            lastVoice = now
+            quietSince = nil
+        } else if quietSince == nil {
+            let voicedDuration = (lastVoice ?? now) - (voicedSince ?? now)
+            requiredQuiet = min(debounce, max(0.08, voicedDuration * 0.15))
+            quietSince = lastVoice ?? now
+            voicedSince = nil
         }
         lastSample = now
     }
@@ -114,10 +148,29 @@ struct SpeechPauseWindow {
     func isQuiet(now: TimeInterval) -> Bool {
         guard let quietSince, let lastSample else { return false }
         let age = now - lastSample
-        return age >= 0 && age <= Self.maxGap && lastSample - quietSince >= Self.pause
+        return age >= 0 && age <= Self.maxGap && lastSample - quietSince >= requiredQuiet
     }
 }
 
+struct PlaybackAudioBuffer {
+    private var storage = [Data?](repeating: nil, count: 64)
+    private var head = 0
+    private(set) var count = 0
+
+    mutating func append(_ packet: Data) {
+        storage[(head + count) % storage.count] = packet
+        if count == storage.count { head = (head + 1) % storage.count }
+        else { count += 1 }
+    }
+
+    mutating func drain() -> [Data] {
+        let packets = (0..<count).compactMap { storage[(head + $0) % storage.count] }
+        for index in 0..<count { storage[(head + index) % storage.count] = nil }
+        head = 0
+        count = 0
+        return packets
+    }
+}
 
 // Calibrate only on observed quiet background; digital silence must not shift the floor.
 struct SpeechActivityDetector {
