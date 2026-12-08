@@ -7,6 +7,9 @@ import Combine
 import WhisperKit
 import MLKitTranslate
 import MLKitCommon
+import OSLog
+
+private let phoneAudioLog = Logger(subsystem: "com.prototype.zhvi", category: "PhoneAudio")
 #endif
 
 enum WatchCaptionTheme: String, CaseIterable, Identifiable {
@@ -117,6 +120,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         if value {
             publishWatchSpeechSetting()
             flushWatchCaptions()
+            if running { activatePhoneAudioIfNeeded() }
             if running, let latest = captions.last { sendCaptionToWatch(latest, finalAt: nil) }
         }
         #endif
@@ -165,6 +169,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     func refreshPhoneConnection() {
         guard !running, !starting else { return }
+        if link.activationState == .notActivated { link.activate() }
         guard link.activationState == .activated, link.isReachable else {
             clearPhoneProbe()
             status = "手机已断开"
@@ -654,6 +659,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private var historyWriteInFlight = false
     private var historyRevision = 0
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private var phoneAudioActive = false
+    private var phoneAudioInterrupted = false
     private var cachedModelFailed = false
     @Published private(set) var historyError = false
     private var sessionStartedAt = Date()
@@ -732,6 +739,12 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         foreground = value
         syncPhoneIdleTimer()
         if value {
+            if running {
+                holdBackgroundTime()
+                // iOS may omit the end notification when it suspended the app.
+                phoneAudioInterrupted = false
+                activatePhoneAudioIfNeeded()
+            }
             saveHistoryIfUnlocked()
             refreshSpeechBackendStatus()
             if translationBackend == .apple { refreshAppleTranslation() }
@@ -846,6 +859,54 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
     }
 
+    private func activatePhoneAudioIfNeeded() {
+        guard running, !phoneAudioActive, !phoneAudioInterrupted else { return }
+        let audio = AVAudioSession.sharedInstance()
+        do {
+            try audio.setCategory(.playAndRecord, mode: .default, options: .mixWithOthers)
+            try audio.setActive(true)
+            phoneAudioActive = true
+        } catch {
+            // The Watch stream can still reach recognition if iOS refuses an
+            // audio route. The existing connection watchdog handles loss.
+            let failure = error as NSError
+            phoneAudioLog.error("Phone audio activation failed: \(failure.domain, privacy: .public) \(failure.code)")
+        }
+    }
+
+    private func deactivatePhoneAudio() {
+        phoneAudioInterrupted = false
+        guard phoneAudioActive else { return }
+        phoneAudioActive = false
+        do {
+            try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        } catch {
+            let failure = error as NSError
+            phoneAudioLog.error("Phone audio deactivation failed: \(failure.domain, privacy: .public) \(failure.code)")
+        }
+    }
+
+    func handlePhoneAudioInterruption(_ notification: Notification) {
+        guard running, let value = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: value) else { return }
+        switch type {
+        case .began:
+            phoneAudioInterrupted = true
+            phoneAudioActive = false
+        case .ended:
+            phoneAudioInterrupted = false
+            activatePhoneAudioIfNeeded()
+        @unknown default: break
+        }
+    }
+
+    func handlePhoneAudioRouteChange(_ notification: Notification) {
+        guard running, let value = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              let reason = AVAudioSession.RouteChangeReason(rawValue: value),
+              reason == .oldDeviceUnavailable || reason == .newDeviceAvailable else { return }
+        activatePhoneAudioIfNeeded()
+    }
+
     private func releaseBackgroundTime() {
         let current = backgroundTask
         backgroundTask = .invalid
@@ -863,6 +924,12 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         defer { releaseBackgroundTime() }
         guard !foreground else { return }
         if running {
+            // UIKit's finite assertion is separate from the audio session.
+            // Don't tear down live recognition when only the assertion expires.
+            if phoneAudioActive {
+                phoneAudioLog.notice("UIKit background assertion expired during an active audio session")
+                return
+            }
             let reason = "iPhone 后台时间已到，请打开手机 App 后重试"
             notifyWatch(reason)
             stopPhone(flush: false)
@@ -1109,6 +1176,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         captions.removeAll()
         audioAt = ProcessInfo.processInfo.systemUptime
         running = true
+        activatePhoneAudioIfNeeded()
         status = "正在听"
         syncPhoneIdleTimer()
         watchdog = Task { [weak self] in
@@ -1141,6 +1209,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     private func stopPhone(flush: Bool) {
         running = false
+        deactivatePhoneAudio()
         syncPhoneIdleTimer()
         watchdog?.cancel()
         watchdog = nil
@@ -1370,6 +1439,12 @@ struct InterpreterApp: App {
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
                     model.saveHistoryIfUnlocked()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) {
+                    model.handlePhoneAudioInterruption($0)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) {
+                    model.handlePhoneAudioRouteChange($0)
                 }
             #endif
         }

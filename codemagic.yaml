@@ -41,6 +41,7 @@ workflows:
           test "$(/usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes:0' "$watch_plist")" = audio
           test "$(/usr/libexec/PlistBuddy -c 'Print :WKSupportsAlwaysOnDisplay' "$watch_plist")" = true
           iphone_plist=staging/Payload/Interpreter.app/Info.plist
+          test "$(plutil -extract UIBackgroundModes.0 raw "$iphone_plist")" = audio
           for key in CFBundleShortVersionString CFBundleVersion; do
             test "$(/usr/libexec/PlistBuddy -c "Print :$key" "$watch_plist")" = "$(/usr/libexec/PlistBuddy -c "Print :$key" "$iphone_plist")"
           done
