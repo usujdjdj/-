@@ -81,9 +81,7 @@
 "无法试听，请检查手表音量和音频连接" = "Could not play the preview. Check the watch volume and audio connection.";
 "显示同传控件" = "Show session controls";
 "未生成译文" = "No translation was produced";
-"本机模型未能加载，请在 iPhone 上点重试" = "Could not load on-device models. Tap Retry on iPhone.";
 "检查 iPhone 的 Wi‑Fi 连接，再继续下载。" = "Check iPhone’s Wi-Fi connection, then resume the download.";
-"模型准备失败，请检查网络和存储空间后重试" = "Could not prepare models. Check your connection and storage, then try again.";
 "正在下载缺少的中越翻译包…" = "Downloading missing Chinese and Vietnamese packs…";
 "正在下载语音模型" = "Downloading speech model";
 "正在准备" = "Preparing";
@@ -93,7 +91,6 @@
 "正在听" = "Listening";
 "正在打开麦克风…" = "Starting the microphone…";
 "正在播报" = "Speaking";
-"正在检查本机离线模型…" = "Checking offline models…";
 "正在检查苹果中越模型…" = "Checking Apple’s Chinese and Vietnamese models…";
 "正在检测手机…" = "Checking the iPhone connection…";
 "正在生成译文" = "Translating";
@@ -148,7 +145,6 @@
 "语速" = "Speaking speed";
 "语速与音高" = "Speed and pitch";
 "语音模型" = "Speech model";
-"语音模型下载进度" = "Speech model download progress";
 "语音识别" = "Speech recognition";
 "语音识别、翻译引擎" = "Speech recognition and translation engines";
 "请先在 iPhone 准备离线模型" = "Set up offline models on your iPhone first";
@@ -211,3 +207,10 @@
 "模板名称最多 40 个字符。" = "Use 40 characters or fewer.";
 "这个名称已经用过。" = "That name is already in use.";
 "重试" = "Retry";
+"离线模型准备总进度" = "Overall offline setup progress";
+"正在估算" = "Estimating";
+"剩余 %@ · 预计 %@" = "%@ remaining · about %@";
+"暂无法估算翻译包的剩余大小和时间。" = "Remaining size and time are unavailable for the translation models.";
+"iPhone 正在准备离线模型" = "iPhone is preparing offline models";
+"存储空间不足，释放空间后重试。" = "Free up some storage and try again.";
+"离线模型未能准备，请在 iPhone 上点重试。" = "Offline models could not be prepared. Tap Retry on iPhone.";

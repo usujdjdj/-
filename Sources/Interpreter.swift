@@ -166,6 +166,10 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     @Published private(set) var checkingPhoneConnection = false
     @Published private(set) var lastFinalCaption: Caption?
     @Published private(set) var liveWatchCaption: Caption?
+    @Published private(set) var phoneModelsReady: Bool?
+    @Published private(set) var phoneModelsPreparing = false
+    @Published private(set) var missingPhoneModels: [String] = []
+    private var phoneModelRevision = -Double.infinity
 
     func refreshPhoneConnection() {
         guard !running, !starting else { return }
@@ -186,7 +190,12 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
         link.sendMessage(["kind": "ping", "nonce": nonce], replyHandler: { [weak self] reply in
             let matches = reply["kind"] as? String == "pong" && reply["nonce"] as? String == nonce
-            Task { @MainActor in self?.finishPhoneProbe(nonce, success: matches) }
+            let preferences = PhoneModelReadiness(reply)
+            Task { @MainActor in
+                guard let self, self.phoneProbeID == nonce else { return }
+                if matches { self.applyPhoneModelReadiness(preferences) }
+                self.finishPhoneProbe(nonce, success: matches)
+            }
         }, errorHandler: { [weak self] _ in
             Task { @MainActor in self?.finishPhoneProbe(nonce, success: false) }
         })
@@ -221,6 +230,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             return
         }
         guard link.isReachable else { status = "手机已断开"; return }
+        guard phoneModelsReady != false else { return }
         clearPhoneProbe()
         stopWatchVoicePreview()
         let id = UUID().uuidString
@@ -393,7 +403,11 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         guard let enabled = applicationContext["speechEnabled"] as? Bool,
               let revision = applicationContext["speechRevision"] as? Double else { return }
         let theme = applicationContext["captionTheme"] as? String
-        Task { @MainActor in self.applyWatchSettings(enabled, theme: theme, revision: revision) }
+        let readiness = PhoneModelReadiness(applicationContext)
+        Task { @MainActor in
+            self.applyPhoneModelReadiness(readiness)
+            self.applyWatchSettings(enabled, theme: theme, revision: revision)
+        }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String : Any]) {
@@ -401,7 +415,11 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
            let enabled = message["speechEnabled"] as? Bool,
            let revision = message["speechRevision"] as? Double {
             let theme = message["captionTheme"] as? String
-            Task { @MainActor in self.applyWatchSettings(enabled, theme: theme, revision: revision) }
+            let readiness = PhoneModelReadiness(message)
+            Task { @MainActor in
+                self.applyPhoneModelReadiness(readiness)
+                self.applyWatchSettings(enabled, theme: theme, revision: revision)
+            }
             return
         }
         guard let run = message["session"] as? String else { return }
@@ -441,6 +459,28 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             }
             self.speakFinal(caption, finalAt: phoneFinalAt, receivedAt: receivedAt)
         }
+    }
+
+    private struct PhoneModelReadiness: Sendable {
+        let ready: Bool?
+        let preparing: Bool
+        let missing: [String]
+        let revision: Double
+
+        init(_ message: [String: Any]) {
+            ready = message["modelsReady"] as? Bool
+            preparing = message["modelsPreparing"] as? Bool == true
+            missing = message["missingModels"] as? [String] ?? []
+            revision = message["speechRevision"] as? Double ?? 0
+        }
+    }
+
+    private func applyPhoneModelReadiness(_ readiness: PhoneModelReadiness) {
+        guard readiness.revision.isFinite, readiness.revision >= phoneModelRevision, let ready = readiness.ready else { return }
+        phoneModelRevision = readiness.revision
+        phoneModelsReady = ready
+        phoneModelsPreparing = readiness.preparing
+        missingPhoneModels = readiness.missing
     }
 
     private func speakFinal(_ caption: Caption, finalAt: TimeInterval?, receivedAt: TimeInterval) {
@@ -611,6 +651,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     @Published var preparing = false
     @Published private(set) var preparationIssue: OfflinePreparationIssue?
     @Published private(set) var modelProgress: Double?
+    @Published private(set) var speechDownloadProgress: OfflineSpeechDownload.Progress?
     @Published var foreground = false
     @Published private(set) var watchPlaybackEnabled = UserDefaults.standard.object(forKey: "watchPlaybackEnabled") as? Bool ?? true
     private var watchPlaybackRevision = UserDefaults.standard.double(forKey: "watchPlaybackRevision")
@@ -630,6 +671,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private var appleCheck: Task<Void, Never>?
     private var didCheckOnOpen = false
     private var modelIssue = "请先在 iPhone 准备离线模型"
+    private var missingModels: [String] = []
     private var model: WhisperKit?
     private var zhToVi: Translator?
     private var viToZh: Translator?
@@ -802,7 +844,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     private func refreshAppleTranslation() {
         guard translationBackend == .apple, appleCheck == nil else { return }
-        #if canImport(Translation) && canImport(FoundationModels) && compiler(>=6.2)
+        #if canImport(Translation) && compiler(>=6.2)
         if #available(iOS 26.4, *) {
             translationBackendStatus = "正在检查苹果中越模型…"
             let translator = (appleTranslator as? AppleLocalTranslation) ?? AppleLocalTranslation()
@@ -822,7 +864,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     private func translateUsingSelectedBackend(_ text: String, source: String, google: Translator) async throws -> (String, TranslationBackend) {
-        #if canImport(Translation) && canImport(FoundationModels) && compiler(>=6.2)
+        #if canImport(Translation) && compiler(>=6.2)
         if #available(iOS 26.4, *),
            translationBackend.effective(appleReady: appleTranslationReady) == .apple,
            let apple = appleTranslator as? AppleLocalTranslation {
@@ -940,7 +982,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private func speechCache(in base: URL) -> URL? {
         let previous = UserDefaults.standard.string(forKey: "offlineSpeechFolder")
             .map { base.appendingPathComponent($0, isDirectory: true) }
-        let standard = base.appendingPathComponent("models/argmaxinc/whisperkit-coreml/openai_whisper-small", isDirectory: true)
+        let standard = OfflineSpeechDownload.modelFolder(in: base)
         return [previous, standard].compactMap { $0 }.first { folder in
             ["MelSpectrogram", "AudioEncoder", "TextDecoder"].allSatisfy { name in
                 let url = ModelUtilities.detectModelURL(inFolder: folder, named: name)
@@ -958,76 +1000,100 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         guard !preparing && !ready else { return }
         preparing = true
         preparationIssue = nil
-        modelProgress = nil
+        modelProgress = 0
+        speechDownloadProgress = nil
         cachedModelFailed = false
         if !allowDownload && !foreground { holdBackgroundTime() }
-        status = "正在检查本机离线模型…"
+        status = "正在检查苹果中越模型…"
+        publishUpdatedWatchSettings()
         defer {
             preparing = false
             modelProgress = nil
+            speechDownloadProgress = nil
+            publishUpdatedWatchSettings()
             if !running { releaseBackgroundTime() }
         }
         do {
+            refreshAppleTranslation()
+            await appleCheck?.value
+            modelProgress = 0.05
             let base = try FileManager.default.url(for: .applicationSupportDirectory,
                                                    in: .userDomainMask, appropriateFor: nil, create: true)
                 .appendingPathComponent("OfflineSpeech", isDirectory: true)
             let cached = speechCache(in: base)
+            let cachedTokenizer = OfflineSpeechDownload.tokenizerFolder(in: base, model: cached)
             let hasChinese = Self.hasLanguage(.chinese)
             let hasVietnamese = Self.hasLanguage(.vietnamese)
-            if !allowDownload && (cached == nil || !hasChinese || !hasVietnamese) {
-                let missing = [(cached == nil, "语音模型"), (!hasChinese, "中文包"), (!hasVietnamese, "越南语包")]
-                    .filter { $0.0 }.map { interfaceText($0.1) }.formatted(.list(type: .and))
+            missingModels = [(cached == nil || cachedTokenizer == nil, "语音模型"),
+                             (!hasChinese, "中文包"), (!hasVietnamese, "越南语包")]
+                .filter { $0.0 }.map(\.1)
+            if !allowDownload && !missingModels.isEmpty {
+                let missing = missingModels.map { interfaceText($0) }.formatted(.list(type: .and))
                 cachedModelFailed = true
                 preparationIssue = .missing
                 status = interfaceFormat("缺少%@，请在 iPhone 上用 Wi-Fi 下载", missing)
                 modelIssue = "请先在 iPhone 准备离线模型"
                 return
             }
-            let folder: URL
-            if let cached {
-                folder = cached
-            } else {
-                status = "正在下载语音模型"
-                folder = try await WhisperKit.download(variant: "openai_whisper-small", downloadBase: base) { progress in
-                    let fraction = progress.fractionCompleted
-                    Task { @MainActor in
-                        guard self.preparing, self.status == "正在下载语音模型",
-                              fraction.isFinite, fraction >= 0, fraction <= 1 else { return }
-                        self.modelProgress = max(self.modelProgress ?? 0, fraction)
-                    }
+            if cached == nil || cachedTokenizer == nil { status = "正在下载语音模型" }
+            let (folder, tokenizerFolder) = try await OfflineSpeechDownload.prepare(in: base, cachedModel: cached) { progress in
+                Task { @MainActor in
+                    guard self.preparing, self.status == "正在下载语音模型",
+                          progress.fraction >= (self.speechDownloadProgress?.fraction ?? 0) else { return }
+                    self.speechDownloadProgress = progress
+                    self.modelProgress = 0.05 + 0.7 * progress.fraction
                 }
-                modelProgress = nil
             }
+            speechDownloadProgress = nil
+            modelProgress = 0.75
             status = cached == nil ? "正在加载语音模型…" : "正在加载本机语音模型…"
-            let speech = try await WhisperKit(WhisperKitConfig(
-                model: "openai_whisper-small", downloadBase: base, modelFolder: folder.path,
-                verbose: false, load: true, download: false
-            ))
+            if model == nil {
+                model = try await WhisperKit(WhisperKitConfig(
+                    model: OfflineSpeechDownload.variant, downloadBase: base, modelFolder: folder.path,
+                    tokenizerFolder: tokenizerFolder,
+                    verbose: false, load: true, download: false
+                ))
+            }
+            missingModels.removeAll { $0 == "语音模型" }
             if folder.path.hasPrefix(base.path + "/") {
                 UserDefaults.standard.set(String(folder.path.dropFirst(base.path.count + 1)), forKey: "offlineSpeechFolder")
             }
             let zh = Translator.translator(options: TranslatorOptions(sourceLanguage: .chinese, targetLanguage: .vietnamese))
             let vi = Translator.translator(options: TranslatorOptions(sourceLanguage: .vietnamese, targetLanguage: .chinese))
             if !hasChinese || !hasVietnamese {
+                try await OfflineSpeechDownload.requireWiFi()
                 status = "正在下载缺少的中越翻译包…"
+                modelProgress = 0.8
                 try await Self.download(zh)
+                modelProgress = 0.9
                 if !Self.hasLanguage(.chinese) || !Self.hasLanguage(.vietnamese) { try await Self.download(vi) }
             }
-            model = speech; zhToVi = zh; viToZh = vi
+            zhToVi = zh; viToZh = vi
+            missingModels = []
+            modelProgress = 1
             ready = true
             status = "离线模型已就绪"
         } catch {
             cachedModelFailed = true
             let failure = error as NSError
             let nested = failure.userInfo[NSUnderlyingErrorKey] as? NSError
+            phoneAudioLog.error("Offline preparation failed: \(failure.domain, privacy: .public) \(failure.code)")
             let networkErrors = [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost,
                                  NSURLErrorCannotConnectToHost, NSURLErrorCannotFindHost,
-                                 NSURLErrorTimedOut, NSURLErrorDNSLookupFailed]
+                                 NSURLErrorTimedOut, NSURLErrorDNSLookupFailed, NSURLErrorDataNotAllowed]
             let isNetworkFailure = [failure, nested].compactMap { $0 }.contains {
                 $0.domain == NSURLErrorDomain && networkErrors.contains($0.code)
             }
             preparationIssue = isNetworkFailure ? .network : .unavailable
-            status = allowDownload ? "模型准备失败，请检查网络和存储空间后重试" : "本机模型未能加载，请在 iPhone 上点重试"
+            if isNetworkFailure {
+                status = "检查 iPhone 的 Wi‑Fi 连接，再继续下载。"
+            } else if [failure, nested].compactMap({ $0 }).contains(where: {
+                $0.domain == NSCocoaErrorDomain && $0.code == CocoaError.fileWriteOutOfSpace.rawValue
+            }) {
+                status = "存储空间不足，释放空间后重试。"
+            } else {
+                status = "离线模型未能准备，请在 iPhone 上点重试。"
+            }
             modelIssue = status
         }
     }
@@ -1062,7 +1128,8 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     private var watchSpeechPreference: [String: Any] {
         ["speechEnabled": watchPlaybackEnabled, "speechRevision": watchPlaybackRevision,
-         "captionTheme": watchCaptionTheme.rawValue]
+         "captionTheme": watchCaptionTheme.rawValue, "modelsReady": ready, "modelsPreparing": preparing,
+         "missingModels": missingModels]
     }
 
     private func publishWatchSpeechSetting() {
@@ -1084,7 +1151,15 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String : Any],
                              replyHandler: @escaping ([String : Any]) -> Void) {
         if message["kind"] as? String == "ping", let nonce = message["nonce"] as? String {
-            replyHandler(["kind": "pong", "nonce": nonce])
+            Task { @MainActor in
+                if !self.ready && !self.preparing && !self.cachedModelFailed {
+                    Task { await self.prepare(allowDownload: false) }
+                }
+                var response = self.watchSpeechPreference
+                response["kind"] = "pong"
+                response["nonce"] = nonce
+                replyHandler(response)
+            }
             return
         }
         guard message["kind"] as? String == "start", let id = message["session"] as? String else {

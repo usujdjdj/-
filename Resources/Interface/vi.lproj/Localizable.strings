@@ -81,9 +81,7 @@
 "无法试听，请检查手表音量和音频连接" = "Không phát được bản nghe thử. Kiểm tra âm lượng và kết nối âm thanh của đồng hồ.";
 "显示同传控件" = "Hiện điều khiển phiên dịch";
 "未生成译文" = "Không tạo được bản dịch";
-"本机模型未能加载，请在 iPhone 上点重试" = "Không thể nạp mô hình trên thiết bị. Chạm Thử lại trên iPhone.";
 "检查 iPhone 的 Wi‑Fi 连接，再继续下载。" = "Kiểm tra kết nối Wi-Fi của iPhone rồi tiếp tục tải xuống.";
-"模型准备失败，请检查网络和存储空间后重试" = "Không thể chuẩn bị mô hình. Kiểm tra kết nối và dung lượng rồi thử lại.";
 "正在下载缺少的中越翻译包…" = "Đang tải các gói tiếng Trung và tiếng Việt còn thiếu…";
 "正在下载语音模型" = "Đang tải mô hình giọng nói";
 "正在准备" = "Đang chuẩn bị";
@@ -93,7 +91,6 @@
 "正在听" = "Đang nghe";
 "正在打开麦克风…" = "Đang bật micrô…";
 "正在播报" = "Đang đọc bản dịch";
-"正在检查本机离线模型…" = "Đang kiểm tra mô hình ngoại tuyến…";
 "正在检查苹果中越模型…" = "Đang kiểm tra mô hình tiếng Trung và tiếng Việt của Apple…";
 "正在检测手机…" = "Đang kiểm tra kết nối iPhone…";
 "正在生成译文" = "Đang dịch";
@@ -148,7 +145,6 @@
 "语速" = "Tốc độ nói";
 "语速与音高" = "Tốc độ và cao độ";
 "语音模型" = "Mô hình giọng nói";
-"语音模型下载进度" = "Tiến độ tải mô hình giọng nói";
 "语音识别" = "Nhận dạng giọng nói";
 "语音识别、翻译引擎" = "Nhận dạng giọng nói và bộ máy dịch";
 "请先在 iPhone 准备离线模型" = "Hãy chuẩn bị mô hình ngoại tuyến trên iPhone trước";
@@ -211,3 +207,10 @@
 "模板名称最多 40 个字符。" = "Tên mẫu tối đa 40 ký tự.";
 "这个名称已经用过。" = "Tên này đã được sử dụng.";
 "重试" = "Thử lại";
+"离线模型准备总进度" = "Tiến độ chuẩn bị ngoại tuyến chung";
+"正在估算" = "Đang ước tính";
+"剩余 %@ · 预计 %@" = "Còn %@ · khoảng %@";
+"暂无法估算翻译包的剩余大小和时间。" = "Chưa thể ước tính dung lượng và thời gian còn lại của mô hình dịch.";
+"iPhone 正在准备离线模型" = "iPhone đang chuẩn bị mô hình ngoại tuyến";
+"存储空间不足，释放空间后重试。" = "Giải phóng dung lượng rồi thử lại.";
+"离线模型未能准备，请在 iPhone 上点重试。" = "Không thể chuẩn bị mô hình ngoại tuyến. Chạm Thử lại trên iPhone.";

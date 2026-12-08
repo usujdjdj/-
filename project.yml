@@ -38,8 +38,6 @@ targets:
       - package: WhisperKit
       - sdk: Translation.framework
         weak: true
-      - sdk: FoundationModels.framework
-        weak: true
       - target: InterpreterWatch
         embed: true
   InterpreterUITests:

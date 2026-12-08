@@ -125,6 +125,9 @@ struct WatchInterpreterView: View {
                 } else if !model.reachable && !model.starting {
                     Text("请让 iPhone 靠近手表，并打开手机端。")
                         .font(.caption2).foregroundStyle(InterpreterPalette.muted)
+                } else if model.phoneModelsReady == false && !model.starting {
+                    Text(phoneModelNotice)
+                        .font(.caption2).foregroundStyle(InterpreterPalette.muted)
                 }
             }
         }
@@ -159,8 +162,16 @@ struct WatchInterpreterView: View {
                 watchAction(model.starting ? "取消连接" : "开始同传",
                             icon: model.starting ? "xmark" : "mic.fill") { Task { await model.toggle() } }
                     .accessibilityIdentifier(model.starting ? "watch-cancel" : "watch-start")
+                    .disabled(model.phoneModelsReady == false && !model.starting)
             }
         }
+    }
+
+    private var phoneModelNotice: String {
+        if model.phoneModelsPreparing { return interfaceText("iPhone 正在准备离线模型") }
+        let missing = model.missingPhoneModels.map { interfaceText($0) }.formatted(.list(type: .and))
+        if !missing.isEmpty { return interfaceFormat("缺少%@，请在 iPhone 上用 Wi-Fi 下载", missing) }
+        return interfaceText("请先在 iPhone 准备离线模型")
     }
 
     private var runningHeader: some View {

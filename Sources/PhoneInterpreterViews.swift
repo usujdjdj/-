@@ -218,9 +218,26 @@ struct PhoneInterpreterView: View {
                             Text(progress, format: .percent.precision(.fractionLength(0)))
                                 .font(.subheadline.monospacedDigit())
                         }
-                        .accessibilityLabel("语音模型下载进度")
+                        .accessibilityLabel("离线模型准备总进度")
                     } else {
                         ProgressView().accessibilityLabel("正在准备")
+                    }
+                    if let download = model.speechDownloadProgress {
+                        let bytes = ByteCountFormatter.string(fromByteCount: download.remainingBytes, countStyle: .file)
+                        let time = download.remainingSeconds.flatMap {
+                            let formatter = DateComponentsFormatter()
+                            formatter.allowedUnits = [.hour, .minute, .second]
+                            formatter.unitsStyle = .abbreviated
+                            formatter.maximumUnitCount = 2
+                            return formatter.string(from: $0)
+                        } ?? interfaceText("正在估算")
+                        Text(interfaceFormat("剩余 %@ · 预计 %@", bytes, time))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else if model.status == "正在下载缺少的中越翻译包…" {
+                        Text("暂无法估算翻译包的剩余大小和时间。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -248,7 +265,7 @@ struct PhoneInterpreterView: View {
         let title = issue == .network ? "连接网络后重试" :
             issue == .unavailable ? "离线模型未能准备" : "准备离线模型"
         let message = issue == .network ? "检查 iPhone 的 Wi‑Fi 连接，再继续下载。" :
-            issue == .unavailable ? model.status : "用 Wi‑Fi 下载语音和中越翻译模型。准备完成后可离线使用。"
+            issue != nil ? model.status : "用 Wi‑Fi 下载语音和中越翻译模型。准备完成后可离线使用。"
         return PhoneStateCard(icon: issue == .network ? "wifi.slash" : "arrow.down.circle",
                               title: title, message: message) {
             Button {
