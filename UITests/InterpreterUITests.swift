@@ -40,11 +40,12 @@ final class InterpreterUITests: XCTestCase {
         XCTAssertTrue(switchRow.waitForExistence(timeout: 6))
         XCTAssertEqual(switchRow.value as? String, changedValue == "已开启" ? "1" : "0")
         screenshot("iphone-settings")
-        switchRow.tap()
+        switchRow.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertEqual(switchRow.value as? String, originalValue == "已开启" ? "1" : "0")
 
-        let advanced = app.buttons["advanced-settings"]
+        let advanced = app.staticTexts["高级设置"]
         if !advanced.isHittable { app.swipeUp() }
-        XCTAssertTrue(advanced.isHittable)
+        XCTAssertTrue(advanced.waitForExistence(timeout: 6))
         advanced.tap()
         XCTAssertTrue(app.navigationBars["高级设置"].waitForExistence(timeout: 6))
         XCTAssertTrue(app.staticTexts["WhisperKit 离线"].exists)

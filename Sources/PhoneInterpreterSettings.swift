@@ -71,19 +71,20 @@ struct PhoneInterpreterSettings: View {
                     } label: {
                         Label("手表屏幕", systemImage: "applewatch")
                     }
-                }
-
-                Section {
                     NavigationLink {
                         PhoneInterpreterAdvancedSettings(model: model)
                     } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("高级设置")
-                            Text("语音识别、翻译引擎")
-                                .font(.footnote)
-                                .foregroundStyle(InterpreterPalette.muted)
+                        Label {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("高级设置")
+                                Text("语音识别、翻译引擎")
+                                    .font(.footnote)
+                                    .foregroundStyle(InterpreterPalette.muted)
+                            }
+                            .padding(.vertical, 4)
+                        } icon: {
+                            Image(systemName: "slider.horizontal.3")
                         }
-                        .padding(.vertical, 4)
                     }
                     .accessibilityIdentifier("advanced-settings")
                 }

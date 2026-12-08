@@ -18,6 +18,7 @@ struct PhoneInterpreterView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
+                        if typeSize.isAccessibilitySize { statuses }
                         if model.captions.isEmpty {
                             entryState
                         } else {
@@ -110,11 +111,7 @@ struct PhoneInterpreterView: View {
                     tools
                 }
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { connectionStatus; sessionStatus }
-                VStack(alignment: .leading, spacing: 6) { connectionStatus; sessionStatus }
-            }
-            .accessibilityElement(children: .contain)
+            if !typeSize.isAccessibilitySize { statuses }
         }
         .frame(maxWidth: 608, alignment: .leading)
         .padding(.horizontal, 20)
@@ -128,6 +125,20 @@ struct PhoneInterpreterView: View {
         }
     }
 
+    private var statuses: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                connectionStatus
+                sessionStatus
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                connectionStatus
+                sessionStatus
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
     private var heading: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("中越同传")
@@ -135,9 +146,11 @@ struct PhoneInterpreterView: View {
                 .foregroundStyle(InterpreterPalette.ink)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("phone-title")
-            Text("中文 ↔ Tiếng Việt")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(InterpreterPalette.muted)
+            if !typeSize.isAccessibilitySize {
+                Text("中文 ↔ Tiếng Việt")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(InterpreterPalette.muted)
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -250,14 +263,14 @@ struct PhoneInterpreterView: View {
             Button {
                 Task { await model.prepare() }
             } label: {
-                Label(issue == .network || issue == .unavailable ? "重试准备" : "准备离线模型",
+                Label(issue == .network || issue == .unavailable ? "重试准备" : "开始准备",
                       systemImage: "arrow.down")
                     .font(.subheadline.weight(.semibold))
                     .padding(.vertical, 2)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
-
+            .accessibilityIdentifier("prepare-model")
         }
     }
 }
@@ -317,7 +330,6 @@ extension PhoneStateCard where Action == EmptyView {
 struct PhoneTranscriptRow: View {
     let caption: Caption
     var emphasized = false
-    var interactive = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -352,7 +364,7 @@ struct PhoneTranscriptRow: View {
                 .allowsHitTesting(false)
         }
         .contextMenu {
-            if interactive && caption.final {
+            if caption.final {
                 ShareLink(item: caption.shareText) { Label("分享这句", systemImage: "square.and.arrow.up") }
             }
         }

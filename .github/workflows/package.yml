@@ -92,6 +92,7 @@ jobs:
         run: |
           if [ -d InterpreterUI.xcresult ]; then
             xcrun xcresulttool export attachments --path InterpreterUI.xcresult --output-path interface-captures
+            xcrun xcresulttool get test-results summary --path InterpreterUI.xcresult > interface-captures/test-summary.json
           fi
       - uses: actions/upload-artifact@v4
         if: always()
