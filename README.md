@@ -22,4 +22,6 @@ UniVoice 目前仅支持中文 ↔ 越南语。Apple Watch 收音，在配对的
 
 在 Mac 安装 Xcode、XcodeGen、CocoaPods 后运行 `xcodegen generate && pod install`，打开 `WatchInterpreter.xcworkspace`。分别将 `Interpreter` 和 `InterpreterWatch` 运行在配对真机；签名需包含手表表盘组件。私有仓库构建生成未签名 IPA。
 
+准备好 Apple Distribution 身份以及手机、手表和小组件三份描述文件后，在 Mac 运行 `bash scripts/export-signed-ipa.sh /path/to/ExportOptions.plist`。导出选项使用 `signingStyle=manual`，填入所属团队和三个 Bundle ID 各自的 `provisioningProfiles`。TestFlight 选 `app-store-connect`，注册真机直装选 `release-testing`。脚本核验三个 bundle 的签名、描述文件和 build 30。
+
 UniVoice 没有桌面应用。手机采用单列布局，较宽的窗口将内容居中限制在 720 点内。

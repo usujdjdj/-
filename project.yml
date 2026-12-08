@@ -9,7 +9,7 @@ settings:
     SWIFT_VERSION: '5.0'
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: '1.0.0'
-    CURRENT_PROJECT_VERSION: '29'
+    CURRENT_PROJECT_VERSION: '30'
 packages:
   WhisperKit:
     url: https://github.com/argmaxinc/WhisperKit.git
@@ -18,12 +18,13 @@ targets:
   Interpreter:
     type: application
     platform: iOS
-    sources: [Sources, Artwork/iOS/Assets.xcassets, Resources/Interface, Resources/iOS]
+    sources: [Sources, Artwork/iOS/Assets.xcassets, Resources/Interface, Resources/iOS, Resources/Privacy]
     info:
       path: Artwork/iOS/Info.plist
       properties:
         CFBundleShortVersionString: '$(MARKETING_VERSION)'
         CFBundleVersion: '$(CURRENT_PROJECT_VERSION)'
+        ITSAppUsesNonExemptEncryption: false
         UIBackgroundModes: [audio]
     settings:
       base:
@@ -53,7 +54,7 @@ targets:
   InterpreterWatch:
     type: application
     platform: watchOS
-    sources: [Sources, Artwork/Watch/Assets.xcassets, Resources/Interface, Resources/Watch]
+    sources: [Sources, Artwork/Watch/Assets.xcassets, Resources/Interface, Resources/Watch, Resources/Privacy]
     info:
       path: Artwork/Watch/Info.plist
       properties:

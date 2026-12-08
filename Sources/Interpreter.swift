@@ -156,7 +156,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         let enabled: Bool?
         let revision: Double?
         let theme: String?
-        let phoneUptime: TimeInterval?
+        let phoneTime: TimeInterval?
         let receivedAt: TimeInterval
     }
     private var activeSpeechTiming: (utterance: ObjectIdentifier, segment: Int, finalAt: TimeInterval?, receivedAt: TimeInterval)?
@@ -328,7 +328,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                         enabled: reply["speechEnabled"] as? Bool,
                         revision: reply["speechRevision"] as? Double,
                         theme: reply["captionTheme"] as? String,
-                        phoneUptime: reply["phoneUptime"] as? Double,
+                        phoneTime: (reply["phoneTime"] ?? reply["phoneUptime"]) as? Double,
                         receivedAt: ProcessInfo.processInfo.systemUptime))
                 }, errorHandler: { _ in
                     c.resume(throwing: LocalError.message("没能唤醒 iPhone，请确认手机在附近"))
@@ -336,7 +336,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             }
             guard startAttemptID == id else { throw CancellationError() }
             if result.ready {
-                if let phoneTime = result.phoneUptime, phoneTime.isFinite {
+                if let phoneTime = result.phoneTime, phoneTime.isFinite {
                     let halfRoundTrip = (result.receivedAt - sentAt) / 2
                     phoneClockOffset = sentAt + halfRoundTrip - phoneTime
                     clockUncertainty = halfRoundTrip
@@ -1170,7 +1170,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                 if !self.running || self.runID != id { self.beginSession(id) }
                 var response = self.watchSpeechPreference
                 response["ready"] = true
-                response["phoneUptime"] = ProcessInfo.processInfo.systemUptime
+                response["phoneTime"] = Date().timeIntervalSince1970
                 replyHandler(response)
             } else if self.preparing {
                 replyHandler(["ready":false, "loading":true])
@@ -1428,7 +1428,6 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private func render(id: Int, translation: String, engine: TranslationBackend?, final: Bool) {
         guard var line = liveLines[id] else { return }
         line.revision += 1
-        let now = ProcessInfo.processInfo.systemUptime
         liveLines[id] = line
         let caption = Caption(id: id, source: line.source, original: line.text, translated: translation,
                               final: final, engine: engine, version: line.revision).withSimplifiedChinese()
@@ -1441,7 +1440,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             captions.sort { $0.id < $1.id }
         }
         if captions.count > 80 { captions.removeFirst(captions.count - 80) }
-        sendCaptionToWatch(caption, finalAt: final ? now : nil)
+        sendCaptionToWatch(caption, finalAt: final ? Date().timeIntervalSince1970 : nil)
         if final {
             remember(caption, session: runID)
             liveLines[id] = nil

@@ -42,6 +42,9 @@ workflows:
           test "$(/usr/libexec/PlistBuddy -c 'Print :WKSupportsAlwaysOnDisplay' "$watch_plist")" = true
           iphone_plist=staging/Payload/Interpreter.app/Info.plist
           test "$(plutil -extract UIBackgroundModes.0 raw "$iphone_plist")" = audio
+          test "$(plutil -extract ITSAppUsesNonExemptEncryption raw "$iphone_plist")" = false
+          plutil -lint staging/Payload/Interpreter.app/PrivacyInfo.xcprivacy
+          plutil -lint staging/Payload/Interpreter.app/Watch/InterpreterWatch.app/PrivacyInfo.xcprivacy
           for key in CFBundleShortVersionString CFBundleVersion; do
             test "$(/usr/libexec/PlistBuddy -c "Print :$key" "$watch_plist")" = "$(/usr/libexec/PlistBuddy -c "Print :$key" "$iphone_plist")"
           done
