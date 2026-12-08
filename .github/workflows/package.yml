@@ -85,7 +85,7 @@ jobs:
           set -o pipefail
           xcodebuild -workspace WatchInterpreter.xcworkspace -scheme Interpreter \
             -destination "platform=iOS Simulator,id=$INTERPRETER_SIM_ID" \
-            -resultBundlePath InterpreterUI.xcresult -parallel-testing-enabled NO \
+            -resultBundlePath InterpreterUI.xcresult -parallel-testing-enabled NO -quiet \
             CODE_SIGNING_ALLOWED=NO test | tee /tmp/interpreter-ui-tests.log
       - name: Export interface captures
         if: always()

@@ -5,9 +5,14 @@ import UIKit
 struct PhoneInterpreterSettings: View {
     @ObservedObject var model: Interpreter
     @Environment(\.dismiss) private var dismiss
+    @State private var path: [Destination] = []
+
+    private enum Destination: Hashable {
+        case watchDisplay, advanced
+    }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 Section {
                     Toggle(isOn: Binding(get: { model.watchPlaybackEnabled }, set: { enabled in
@@ -57,36 +62,18 @@ struct PhoneInterpreterSettings: View {
                 .sensoryFeedback(.selection, trigger: model.watchCaptionTheme)
 
                 Section {
-                    NavigationLink {
-                        List {
-                            Section("常亮显示") {
-                                Text("在手表「设置 → 显示与亮度 → 常亮」开启此功能，并允许「中越同传」显示。支持常亮的手表放下手腕后仍可看低亮字幕。")
-                            }
-                            Section("抬腕返回") {
-                                Text("在手表「设置 → 通用 → 返回时钟」选择较长时间。没有常亮功能的手表仍会按系统设定熄屏。")
-                            }
-                        }
-                        .navigationTitle("手表屏幕")
-                        .navigationBarTitleDisplayMode(.inline)
-                    } label: {
-                        Label("手表屏幕", systemImage: "applewatch")
-                    }
-                    NavigationLink {
-                        PhoneInterpreterAdvancedSettings(model: model)
-                    } label: {
-                        Label {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("高级设置")
-                                Text("语音识别、翻译引擎")
-                                    .font(.footnote)
-                                    .foregroundStyle(InterpreterPalette.muted)
-                            }
-                            .padding(.vertical, 4)
-                        } icon: {
-                            Image(systemName: "slider.horizontal.3")
-                        }
-                    }
-                    .accessibilityIdentifier("advanced-settings")
+                    settingsRow("手表屏幕", icon: "applewatch", destination: .watchDisplay)
+                    settingsRow("高级设置", icon: "slider.horizontal.3", detail: "语音识别、翻译引擎",
+                                destination: .advanced)
+                        .accessibilityIdentifier("advanced-settings")
+                }
+            }
+            .navigationDestination(for: Destination.self) { destination in
+                switch destination {
+                case .watchDisplay:
+                    watchDisplay
+                case .advanced:
+                    PhoneInterpreterAdvancedSettings(model: model)
                 }
             }
             .navigationTitle("设置")
@@ -99,6 +86,48 @@ struct PhoneInterpreterSettings: View {
         }
         .tint(InterpreterPalette.brand)
     }
+
+    private func settingsRow(_ title: String, icon: String, detail: String? = nil,
+                             destination: Destination) -> some View {
+        Button {
+            path.append(destination)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .foregroundStyle(InterpreterPalette.brand)
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).foregroundStyle(InterpreterPalette.ink)
+                    if let detail { Text(detail).font(.footnote).foregroundStyle(InterpreterPalette.muted) }
+                }
+                Spacer(minLength: 6)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(InterpreterPalette.muted)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityHint(detail ?? "")
+    }
+
+    private var watchDisplay: some View {
+        List {
+            Section("常亮显示") {
+                Text("在手表「设置 → 显示与亮度 → 常亮」开启此功能，并允许「中越同传」显示。支持常亮的手表放下手腕后仍可看低亮字幕。")
+            }
+            Section("抬腕返回") {
+                Text("在手表「设置 → 通用 → 返回时钟」选择较长时间。没有常亮功能的手表仍会按系统设定熄屏。")
+            }
+        }
+        .navigationTitle("手表屏幕")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
 }
 
 private struct PhoneInterpreterAdvancedSettings: View {
