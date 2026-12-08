@@ -43,7 +43,7 @@ struct ConversationHistory: View {
                 model.deleteHistory(IndexSet(integer: index))
             }
             Button("取消", role: .cancel) { }
-        } message: {
+        } message: { _ in
             Text("这场记录中的定稿字幕会从 iPhone 移除。")
         }
     }
