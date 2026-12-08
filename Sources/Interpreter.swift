@@ -116,6 +116,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         // Terminate only when the existing audio watchdog detects missing PCM.
         if value {
             publishWatchSpeechSetting()
+            flushWatchCaptions()
             if running, let latest = captions.last { sendCaptionToWatch(latest, finalAt: nil) }
         }
         #endif
@@ -439,12 +440,13 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
     private func speakFinal(_ caption: Caption, finalAt: TimeInterval?, receivedAt: TimeInterval) {
         guard caption.final, !caption.translated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              spokenSegments.insert(caption.id).inserted, watchSpeechEnabled else { return }
+              watchSpeechEnabled else { return }
         let target: WatchSpeechLanguage = caption.source == "zh" ? .vietnamese : .mandarin
         guard let voice = voiceForWatch(target) else {
             status = caption.source == "zh" ? "越南语语音不可用" : "中文语音不可用"
             return
         }
+        guard spokenSegments.insert(caption.id).inserted else { return }
         let utterance = makeWatchUtterance(caption.translated, voice: voice)
         let localFinal = finalAt.flatMap { final in phoneClockOffset.map { final + $0 } }
         waitingSpeech.append((caption.id, receivedAt, localFinal, utterance))
@@ -822,8 +824,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
                 throw CancellationError()
             } catch {
                 if translationBackend == .apple {
-                    appleTranslationReady = false
-                    translationBackendStatus = "苹果本机翻译未能完成，已回退 Google 离线"
+                    translationBackendStatus = "苹果本机翻译本句未完成，已用 Google 离线"
                 }
             }
         }
@@ -1304,14 +1305,41 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         }
     }
 
+    private var pendingWatchCaptions: [[String: Any]] = []
+
     private func sendCaptionToWatch(_ caption: Caption, finalAt: TimeInterval?) {
-        guard link.isReachable else { return }
         var message: [String: Any] = ["session": runID, "segment": caption.id, "source": caption.source,
                                       "original": caption.original, "translated": caption.translated,
                                       "final": caption.final, "version": caption.version ?? 0]
         if let engine = caption.engine { message["engine"] = engine.rawValue }
         if let finalAt { message["finalAt"] = finalAt }
-        link.sendMessage(message, replyHandler: nil, errorHandler: nil)
+        guard link.isReachable else {
+            if caption.final { queueWatchCaption(message) }
+            return
+        }
+        link.sendMessage(message, replyHandler: nil) { [weak self] _ in
+            guard caption.final else { return }
+            Task { @MainActor in self?.queueWatchCaption(message) }
+        }
+    }
+
+    // Final captions drive the Watch's speech; never drop one silently.
+    private func queueWatchCaption(_ message: [String: Any]) {
+        let segment = message["segment"] as? Int
+        pendingWatchCaptions.removeAll { ($0["segment"] as? Int) == segment }
+        pendingWatchCaptions.append(message)
+        if pendingWatchCaptions.count > 20 { pendingWatchCaptions.removeFirst(pendingWatchCaptions.count - 20) }
+    }
+
+    private func flushWatchCaptions() {
+        guard link.isReachable, !pendingWatchCaptions.isEmpty else { return }
+        let queued = pendingWatchCaptions
+        pendingWatchCaptions.removeAll()
+        for message in queued {
+            link.sendMessage(message, replyHandler: nil) { [weak self] _ in
+                Task { @MainActor in self?.queueWatchCaption(message) }
+            }
+        }
     }
     #endif
 }
@@ -1418,3 +1446,4 @@ enum ConversationStore {
 }
 
 #endif
+
