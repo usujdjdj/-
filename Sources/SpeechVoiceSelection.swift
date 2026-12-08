@@ -9,13 +9,15 @@ enum WatchSpeechLanguage: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
     var code: String { String(rawValue.prefix(2)) }
-    var title: String {
+    var title: String { title(in: .selected) }
+
+    func title(in language: InterfaceLanguage) -> String {
         switch self {
-        case .mandarin: return interfaceText("中文")
-        case .vietnamese: return interfaceText("越南语")
-        case .english: return interfaceText("英语")
-        case .russian: return interfaceText("俄语")
-        case .korean: return interfaceText("韩语")
+        case .mandarin: return interfaceText("中文", language: language)
+        case .vietnamese: return interfaceText("越南语", language: language)
+        case .english: return interfaceText("英语", language: language)
+        case .russian: return interfaceText("俄语", language: language)
+        case .korean: return interfaceText("韩语", language: language)
         }
     }
 
@@ -24,6 +26,11 @@ enum WatchSpeechLanguage: String, CaseIterable, Identifiable {
     init?(code: String) {
         guard let language = Self.allCases.first(where: { $0.code == code }) else { return nil }
         self = language
+    }
+
+    static func vietnamesePartner(code: String?) -> Self? {
+        guard let code else { return nil }
+        return vietnamesePartners.first { $0.code == code }
     }
 
     func target(for source: String) -> Self? {

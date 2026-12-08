@@ -136,6 +136,7 @@ struct PhoneInterpreterSettings: View {
 private struct PhoneInterpreterAdvancedSettings: View {
     @ObservedObject var model: Interpreter
     @Environment(\.openURL) private var openURL
+    @AppStorage(InterfaceLanguage.preferenceKey) private var interfaceLanguage = InterfaceLanguage.system
 
     var body: some View {
         List {
@@ -154,7 +155,7 @@ private struct PhoneInterpreterAdvancedSettings: View {
             } header: {
                 Text("语音识别")
             } footer: {
-                Text(interfaceText(model.speechBackendStatus))
+                Text(model.speechBackendStatus(in: interfaceLanguage))
             }
 
             Section {

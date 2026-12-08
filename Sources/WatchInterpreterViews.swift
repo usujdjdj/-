@@ -24,7 +24,7 @@ struct WatchInterpreterView: View {
                                     Label("正在听", systemImage: "waveform")
                                         .font(.headline)
                                         .foregroundStyle(InterpreterPalette.watchBlue)
-                                    Text(model.conversationPartner.pairTitle)
+                                    Text(model.sessionPartner.pairTitle)
                                         .font(.footnote)
                                         .foregroundStyle(.secondary)
                                 }

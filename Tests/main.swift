@@ -126,7 +126,11 @@ expect(SpeechRecognitionChoice.localeIdentifier(for: "en") == "en-US", "Route En
 expect(SpeechRecognitionChoice.localeIdentifier(for: "ru") == "ru-RU", "Route Russian to its Apple locale")
 expect(SpeechRecognitionChoice.localeIdentifier(for: "ko") == "ko-KR", "Route Korean to its Apple locale")
 expect(SpeechRecognitionChoice.localeIdentifier(for: "fr") == nil, "Do not dispatch an unsupported language to Apple")
+expect(WatchSpeechLanguage.vietnamesePartner(code: nil) == nil, "Allow a legacy phone reply to omit its partner")
+expect(WatchSpeechLanguage.vietnamesePartner(code: "vi") == nil, "A pair must include a second language")
 for partner in WatchSpeechLanguage.vietnamesePartners {
+    expect(WatchSpeechLanguage.vietnamesePartner(code: partner.code) == partner,
+           "Resolve the conversation partner returned by the phone")
     expect(partner.target(for: partner.code) == .vietnamese, "Each selected partner can translate to Vietnamese")
     expect(partner.target(for: "vi") == partner, "Vietnamese translates to the selected partner")
     expect(partner.target(for: "fr") == nil, "Unsupported input must not enter translation")

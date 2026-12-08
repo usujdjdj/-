@@ -27,13 +27,12 @@ enum InterfaceLanguage: String, CaseIterable, Identifiable {
     }
 }
 
-func interfaceText(_ key: String, bundle: Bundle = .main) -> String {
-    let selection = InterfaceLanguage.selected
-    let localizedBundle = selection == .system ? nil :
-        bundle.path(forResource: selection.rawValue, ofType: "lproj").flatMap(Bundle.init(path:))
+func interfaceText(_ key: String, bundle: Bundle = .main, language: InterfaceLanguage = .selected) -> String {
+    let localizedBundle = language == .system ? nil :
+        bundle.path(forResource: language.rawValue, ofType: "lproj").flatMap(Bundle.init(path:))
     return (localizedBundle ?? bundle).localizedString(forKey: key, value: key, table: nil)
 }
 
-func interfaceFormat(_ key: String, _ arguments: CVarArg...) -> String {
-    String(format: interfaceText(key), locale: InterfaceLanguage.selected.locale ?? .current, arguments: arguments)
+func interfaceFormat(_ key: String, _ arguments: CVarArg..., language: InterfaceLanguage = .selected) -> String {
+    String(format: interfaceText(key, language: language), locale: language.locale ?? .current, arguments: arguments)
 }
