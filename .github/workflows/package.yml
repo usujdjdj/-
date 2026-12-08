@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   package:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - name: Test caption segmentation, local voices and startup buffering
@@ -74,7 +74,7 @@ jobs:
           if-no-files-found: error
 
   interface:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen
