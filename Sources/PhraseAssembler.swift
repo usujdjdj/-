@@ -40,7 +40,7 @@ struct PhraseAssembler {
 
             // During a long stream, accept a short breath as a cut; don't cut
             // short phrases at that threshold, or require a long pause to keep up.
-            let longPhraseBreath = rolling.count >= 40_000 && quietCount >= 4_800
+            let longPhraseBreath = voicedCount >= 40_000 && quietCount >= 4_800
             if quietCount >= 12_800 || longPhraseBreath || rolling.count >= Self.maxSegmentSamples {
                 if let job = finish() { output.append(job) }
             } else if voicedCount >= 12_800, rolling.count - lastDraft >= (lastDraft == 0 ? 14_400 : 19_200) {
