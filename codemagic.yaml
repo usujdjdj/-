@@ -4,7 +4,7 @@ workflows:
     instance_type: mac_mini_m2
     max_build_duration: 40
     environment:
-      xcode: "26.6"
+      xcode: "26.5"
       cocoapods: default
     scripts:
       - name: Verify release source and templates
@@ -63,14 +63,35 @@ workflows:
       - name: Run iPhone simulator checks
         script: |
           set -euo pipefail
-          iphone_id=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          devices = [d for runtime, items in json.load(sys.stdin)["devices"].items()
-                     if "iOS" in runtime for d in items if d["name"].startswith("iPhone")]
-          if not devices:
-              raise SystemExit("No iPhone simulator is installed")
-          print(sorted(devices, key=lambda d: (not d["name"].endswith("e"), d["name"]))[0]["udid"])
-          ')
+          list_destinations() {
+            xcodebuild -workspace WatchInterpreter.xcworkspace -scheme Interpreter -showdestinations > simulator-destinations.log
+            cat simulator-destinations.log
+          }
+          find_iphone() {
+            python3 - <<'PY'
+          import re
+          from pathlib import Path
+          rows = Path("simulator-destinations.log").read_text().split("Ineligible destinations")[0]
+          choices = re.findall(r"platform:iOS Simulator,[^\n]*?id:([A-Fa-f0-9-]{36}),[^\n]*?name:(iPhone[^,}]+)", rows)
+          if choices:
+              print(sorted(choices, key=lambda choice: ("17e" not in choice[1], choice[1]))[0][0])
+          PY
+          }
+          xcrun simctl list runtimes
+          list_destinations
+          iphone_id="$(find_iphone)"
+          if [ -z "$iphone_id" ]; then
+            echo "Xcode has no eligible iPhone. Checking its matching simulator runtime."
+            sdk_version="$(xcodebuild -version -sdk iphonesimulator SDKVersion)"
+            xcodebuild -downloadPlatform iOS -buildVersion "$sdk_version"
+            list_destinations
+            iphone_id="$(find_iphone)"
+          fi
+          if [ -z "$iphone_id" ]; then
+            echo "No eligible iPhone destination for Interpreter; smoke tests did not run." >&2
+            exit 70
+          fi
+          echo "Running smoke checks on iPhone destination $iphone_id"
           xcrun simctl boot "$iphone_id"
           xcrun simctl bootstatus "$iphone_id" -b
           xcrun simctl ui "$iphone_id" appearance dark
@@ -90,4 +111,5 @@ workflows:
       - WatchInterpreter-unsigned.ipa
       - WatchInterpreter-unsigned.ipa.sha256
       - interpreter-ui-tests.log
+      - simulator-destinations.log
       - interface-captures/**
