@@ -10,6 +10,7 @@ struct PhoneInterpreterView: View {
     @ObservedObject var model: Interpreter
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @StateObject private var typography = TranscriptTypographyStore()
     @State private var settingsPresented = false
     @State private var following = true
 
@@ -19,7 +20,7 @@ struct PhoneInterpreterView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if typeSize.isAccessibilitySize {
-                            statuses.padding(.bottom, 12)
+                            statuses.padding(.bottom, 16)
                         }
                         if model.captions.isEmpty {
                             entryState
@@ -28,7 +29,7 @@ struct PhoneInterpreterView: View {
                                 InterpreterStatusPill(title: model.status, icon: "info.circle",
                                                       foreground: InterpreterPalette.warning,
                                                       background: InterpreterPalette.warningPaper)
-                                    .padding(.bottom, 12)
+                                    .padding(.bottom, 16)
                             }
                             ForEach(model.captions) { caption in
                                 if caption.id != model.captions.first?.id { Divider() }
@@ -41,9 +42,9 @@ struct PhoneInterpreterView: View {
                             .accessibilityHidden(true)
                             .id("latest-caption")
                     }
-                    .frame(maxWidth: 608, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 20)
+                    .padding(.horizontal, 16)
+                    .frame(maxWidth: 720, alignment: .leading)
+                    .padding(.top, 16)
                     .padding(.bottom, 24)
                     .frame(maxWidth: .infinity)
                 }
@@ -68,7 +69,7 @@ struct PhoneInterpreterView: View {
                                 .frame(minHeight: 44)
                         }
                         .buttonStyle(.plain)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(InterpreterPalette.onBrand)
                         .background(InterpreterPalette.brand, in: Capsule())
                         .padding(8)
                         .frame(maxWidth: .infinity)
@@ -97,10 +98,11 @@ struct PhoneInterpreterView: View {
             PhoneInterpreterSettings(model: model)
                 .presentationDragIndicator(.visible)
         }
+        .environmentObject(typography)
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Spacer()
                 tools
@@ -108,12 +110,12 @@ struct PhoneInterpreterView: View {
             heading
             if !typeSize.isAccessibilitySize { statuses }
         }
-        .frame(maxWidth: 608, alignment: .leading)
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: 720, alignment: .leading)
         .padding(.top, 8)
-        .padding(.bottom, 14)
+        .padding(.bottom, 16)
         .frame(maxWidth: .infinity)
-        .background(.regularMaterial)
+        .background(InterpreterPalette.surface)
     }
 
     private var statuses: some View {
@@ -122,7 +124,7 @@ struct PhoneInterpreterView: View {
                 connectionStatus
                 sessionStatus
             }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 connectionStatus
                 sessionStatus
             }
@@ -141,9 +143,9 @@ struct PhoneInterpreterView: View {
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .padding(.vertical, 9)
+                .padding(.vertical, 8)
                 .frame(maxWidth: .infinity)
-                .background(.background, in: RoundedRectangle(cornerRadius: 10))
+                .background(.background, in: RoundedRectangle(cornerRadius: 8))
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -220,7 +222,6 @@ struct PhoneInterpreterView: View {
                     } else {
                         ProgressView().accessibilityLabel("正在准备")
                     }
-                    PhoneLoadingLines()
                 }
             }
         } else if !model.ready {
@@ -265,17 +266,8 @@ struct PhoneInterpreterView: View {
     }
 }
 
-private struct PhoneLoadingLines: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            RoundedRectangle(cornerRadius: 4).fill(InterpreterPalette.bluePaper).frame(height: 8)
-            RoundedRectangle(cornerRadius: 4).fill(InterpreterPalette.paper).frame(width: 96, height: 8)
-        }
-        .accessibilityHidden(true)
-    }
-}
-
 struct PhoneStateCard<Action: View>: View {
+    @Environment(\.displayScale) private var displayScale
     let icon: String
     let title: String
     let message: String
@@ -286,10 +278,10 @@ struct PhoneStateCard<Action: View>: View {
             Image(systemName: icon)
                 .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(InterpreterPalette.brand)
-                .frame(width: 51, height: 51)
-                .background(InterpreterPalette.bluePaper, in: RoundedRectangle(cornerRadius: 16))
+                .frame(width: 48, height: 48)
+                .background(InterpreterPalette.bluePaper, in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text(interfaceText(title))
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(InterpreterPalette.ink)
@@ -302,10 +294,10 @@ struct PhoneStateCard<Action: View>: View {
             action()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(22)
-        .background(.white, in: RoundedRectangle(cornerRadius: 24))
+        .padding(16)
+        .background(InterpreterPalette.surface, in: RoundedRectangle(cornerRadius: 8))
         .overlay {
-            RoundedRectangle(cornerRadius: 24).strokeBorder(InterpreterPalette.outline, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 8).strokeBorder(InterpreterPalette.outline, lineWidth: 1 / max(1, displayScale))
                 .allowsHitTesting(false)
         }
     }
@@ -318,44 +310,40 @@ extension PhoneStateCard where Action == EmptyView {
 }
 
 struct PhoneTranscriptRow: View {
+    @EnvironmentObject private var typography: TranscriptTypographyStore
+    @Environment(\.displayScale) private var displayScale
     let caption: Caption
     var emphasized = false
     var usesFlatLayout = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: CGFloat(typography.book.current.paragraphSpacing)) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { direction; detail }
                 VStack(alignment: .leading, spacing: 5) { direction; detail }
             }
             if !caption.translated.isEmpty {
-                Text(caption.translated)
-                    .font(translationFont)
-                    .foregroundStyle(.primary)
-                    .lineSpacing(5)
-                Text(caption.original)
-                    .font(.subheadline)
-                    .foregroundStyle(InterpreterPalette.muted)
-                    .lineSpacing(4)
+                TranscriptParagraph(text: caption.translated, typography: typography.book.current,
+                                    sizeScale: emphasized ? 1.18 : 1, weight: .semibold)
+                TranscriptParagraph(text: caption.original, typography: typography.book.current,
+                                    sizeScale: 0.88, color: .secondaryLabel)
             } else {
-                Text(caption.original)
-                    .font(.body)
-                    .foregroundStyle(InterpreterPalette.ink)
-                    .lineSpacing(5)
+                TranscriptParagraph(text: caption.original, typography: typography.book.current)
             }
         }
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
+        .padding(.vertical, 16)
+        .padding(.horizontal, CGFloat(typography.book.current.margin))
         .background {
             if usesFlatLayout {
                 Rectangle().fill(.background)
             } else {
-                RoundedRectangle(cornerRadius: 18)
-                    .fill(.white)
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(InterpreterPalette.surface)
                     .overlay {
-                        RoundedRectangle(cornerRadius: 18)
-                            .strokeBorder(InterpreterPalette.outline, lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(InterpreterPalette.outline, lineWidth: 1 / max(1, displayScale))
                     }
             }
         }
@@ -365,11 +353,6 @@ struct PhoneTranscriptRow: View {
             }
         }
         .accessibilityElement(children: .combine)
-    }
-
-    private var translationFont: Font {
-        if emphasized { return .title2.weight(.semibold) }
-        return usesFlatLayout ? .body.weight(.medium) : .title3.weight(.semibold)
     }
 
     private var direction: some View {

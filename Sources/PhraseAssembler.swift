@@ -364,7 +364,7 @@ enum SpeechRecognitionChoice: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .apple: return "苹果本机优先（试验）"
+        case .apple: return "苹果本机优先"
         case .whisper: return "WhisperKit 离线"
         }
     }

@@ -1,30 +1,53 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 enum InterpreterPalette {
-    static let ink = Color(red: 20 / 255, green: 32 / 255, blue: 57 / 255)
-    static let muted = Color(red: 74 / 255, green: 88 / 255, blue: 115 / 255)
-    static let brand = Color(red: 37 / 255, green: 70 / 255, blue: 151 / 255)
-    static let paper = Color(red: 244 / 255, green: 246 / 255, blue: 250 / 255)
-    static let bluePaper = Color(red: 232 / 255, green: 239 / 255, blue: 253 / 255)
-    static let outline = Color(red: 219 / 255, green: 226 / 255, blue: 237 / 255)
-    static let positive = Color(red: 27 / 255, green: 108 / 255, blue: 83 / 255)
-    static let positivePaper = Color(red: 229 / 255, green: 244 / 255, blue: 236 / 255)
-    static let warning = Color(red: 128 / 255, green: 69 / 255, blue: 21 / 255)
-    static let warningPaper = Color(red: 253 / 255, green: 241 / 255, blue: 226 / 255)
-    static let watchBlue = Color(red: 173 / 255, green: 196 / 255, blue: 250 / 255)
+    static let ink = Color.primary
+    static let muted = Color.secondary
+    #if os(iOS)
+    static let brand = adaptive(light: 0x234B91, dark: 0xABC8FF)
+    static let onBrand = adaptive(light: 0xFFFFFF, dark: 0x10213A)
+    static let paper = Color(uiColor: .systemGroupedBackground)
+    static let surface = Color(uiColor: .secondarySystemGroupedBackground)
+    static let outline = Color(uiColor: .separator)
+    static let warning = adaptive(light: 0x854407, dark: 0xFFD18D)
+
+    private static func adaptive(light: UInt32, dark: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in
+            let rgb = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat((rgb >> 16) & 255) / 255,
+                           green: CGFloat((rgb >> 8) & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        })
+    }
+    #else
+    static let brand = Color(red: 0.18, green: 0.32, blue: 0.57)
+    static let onBrand = Color.white
+    static let paper = Color(white: 0.11)
+    static let surface = Color(white: 0.14)
+    static let outline = Color.white.opacity(0.24)
+    static let warning = Color(red: 1, green: 0.82, blue: 0.55)
+    #endif
+    static let bluePaper = brand.opacity(0.12)
+    static let positive = brand
+    static let positivePaper = bluePaper
+    static let warningPaper = warning.opacity(0.12)
+    static let watchBlue = Color(red: 0.67, green: 0.78, blue: 1)
 }
 
 struct InterpreterBrandMark: View {
     var size: CGFloat = 52
 
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.27)
+        RoundedRectangle(cornerRadius: size * 0.18)
             .fill(InterpreterPalette.brand)
             .overlay {
                 Image(systemName: "bubble.left.and.bubble.right.fill")
                     .font(.system(size: size * 0.46, weight: .semibold))
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, InterpreterPalette.watchBlue)
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(InterpreterPalette.onBrand)
             }
             .frame(width: size, height: size)
             .accessibilityHidden(true)
@@ -41,9 +64,9 @@ struct InterpreterStatusPill: View {
         Label(interfaceText(title), systemImage: icon)
             .font(.caption.weight(.semibold))
             .foregroundStyle(foreground)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(background, in: Capsule())
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+            .background(background, in: RoundedRectangle(cornerRadius: 8))
             .accessibilityElement(children: .combine)
     }
 }

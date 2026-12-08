@@ -1,7 +1,6 @@
 import SwiftUI
 import AVFoundation
 import WatchConnectivity
-import OSLog
 #if os(iOS)
 import UIKit
 import Combine
@@ -32,11 +31,6 @@ enum WatchCaptionTheme: String, CaseIterable, Identifiable {
 
     var mainText: Color { self == .paper ? Color(white: 0.10) : .white }
     var sourceText: Color { self == .paper ? Color(white: 0.31) : Color(white: 0.80) }
-}
-
-private let latencyLog = Logger(subsystem: "com.prototype.zhvi", category: "Latency")
-private func milliseconds(_ interval: TimeInterval) -> Int {
-    Int((interval * 1000).rounded())
 }
 
 struct Caption: Identifiable, Codable, Hashable, Sendable {
@@ -290,7 +284,6 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         do {
             try engine.start()
             self.engine = engine
-            latencyLog.notice("run=\(id, privacy: .public) watch_voice_processing=\(input.isVoiceProcessingEnabled)")
             return sender
         } catch {
             input.removeTap(onBus: 0)
@@ -583,10 +576,6 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     private func speechStarted(_ id: ObjectIdentifier, at startedAt: TimeInterval) {
         guard let timing = activeSpeechTiming, timing.utterance == id else { return }
         sendPlaybackEvent(segment: timing.segment, began: true)
-        let local = milliseconds(startedAt - timing.receivedAt)
-        let full = timing.finalAt.map { milliseconds(startedAt - $0) } ?? -1
-        let uncertainty = clockUncertainty.map(milliseconds) ?? -1
-        latencyLog.notice("run=\(self.runID, privacy: .public) segment=\(timing.segment) final_to_watch_start_ms=\(full) watch_receive_to_start_ms=\(local) clock_uncertainty_ms=\(uncertainty)")
     }
 
     private func speechEnded(_ id: ObjectIdentifier) {
@@ -649,8 +638,6 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         var translatedText: String?
         var startedAt: TimeInterval
         var endpointAt: TimeInterval?
-        var didLogDraft = false
-        var didLogDraftTranslation = false
         var speechEngine: String = ""
     }
 
@@ -1215,11 +1202,6 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         line.endpointAt = endpoint
         line.speechEngine = transcript.engine
 
-        if !transcript.final && !line.didLogDraft {
-            let delay = milliseconds(ProcessInfo.processInfo.systemUptime - startedAt)
-            latencyLog.notice("run=\(self.runID, privacy: .public) segment=\(id) draft_ms=\(delay) speech=\(transcript.engine, privacy: .public)")
-            line.didLogDraft = true
-        }
         if transcript.final {
             line.translation?.cancel()
             line.translation = nil
@@ -1302,19 +1284,10 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         guard var line = liveLines[id] else { return }
         line.revision += 1
         let now = ProcessInfo.processInfo.systemUptime
-        if !final && !translation.isEmpty && !line.didLogDraftTranslation {
-            line.didLogDraftTranslation = true
-            let delay = milliseconds(now - line.startedAt)
-            latencyLog.notice("run=\(self.runID, privacy: .public) segment=\(id) draft_translation_ms=\(delay)")
-        }
         liveLines[id] = line
         let caption = Caption(id: id, source: line.source, original: line.text, translated: translation,
                               final: final, engine: engine, version: line.revision).withSimplifiedChinese()
         guard caption.hasUsableText else { return }
-        if final {
-            let delay = milliseconds(now - (line.endpointAt ?? line.startedAt))
-            latencyLog.notice("run=\(self.runID, privacy: .public) segment=\(id) final_ms=\(delay) speech=\(line.speechEngine, privacy: .public)")
-        }
         if let existing = captions.firstIndex(where: { $0.id == id }) {
             guard captions[existing].revision < caption.revision else { return }
             captions[existing] = caption
@@ -1362,7 +1335,6 @@ struct InterpreterApp: App {
                 }
             #else
             PhoneInterpreterView(model: model)
-                .preferredColorScheme(.light)
                 .onChange(of: phase, initial: true) { _, value in
                     model.setForeground(value == .active)
                 }

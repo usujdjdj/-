@@ -165,3 +165,31 @@ echo.ended(segment: 0, at: 11)
 expect(!echo.matches("Xin chào, bạn khỏe không?", segment: 2, language: "vi", startedAt: 12, final: true),
        "A user can repeat the phrase once playback is over")
 print("Caption quality and playback echo checks passed")
+let domain = "UniVoice.Layout." + UUID().uuidString
+let layoutDefaults = UserDefaults(suiteName: domain)!
+var layoutBook = TranscriptTypographyBook()
+let large = TranscriptTypography(fontSize: 21, lineHeight: 1.7, paragraphSpacing: 16,
+                                 alignment: .justified, margin: 24, tracking: 0.75)
+layoutBook.edit(large)
+let firstLayout = try layoutBook.saveTemplate(named: " 中文排版 ")
+layoutBook.useDefault()
+let secondLayout = try layoutBook.saveTemplate(named: "默认备份")
+layoutBook.select(firstLayout)
+try layoutBook.write(to: layoutDefaults)
+let reopenedDefaults = UserDefaults(suiteName: domain)!
+var reopened = try TranscriptTypographyBook.load(from: reopenedDefaults)
+expect(reopened.selectedID == firstLayout && reopened.current == large, "Restore all six layout settings and selected template")
+expect(reopened.templates.first?.name == "中文排版", "Trim the saved name")
+reopened.select(secondLayout)
+expect(reopened.current == .defaults, "Selecting a different template applies it")
+reopened.remove(secondLayout)
+try reopened.write(to: reopenedDefaults)
+let afterRemoval = try TranscriptTypographyBook.load(from: layoutDefaults)
+expect(afterRemoval.selectedID == nil && afterRemoval.templates.count == 1, "Deletion survives reopening preferences")
+do {
+    try reopened.saveTemplate(named: " 中文排版 ")
+    fatalError("Duplicate preset names must be rejected")
+} catch TranscriptTypographyBook.NameIssue.duplicate { }
+expect(TranscriptTypography(lineHeight: 2).bounded.lineHeight == 1.7, "Protect the specified line-height range")
+layoutDefaults.removePersistentDomain(forName: domain)
+print("Typography persistence, selection, validation and deletion checks passed")

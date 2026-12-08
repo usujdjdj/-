@@ -93,6 +93,49 @@ final class InterpreterUITests: XCTestCase {
     }
 
     @MainActor
+    func testTypographyTemplateReopensWithChangedFont() {
+        let app = application(in: "zh-Hans")
+        app.launch()
+        openTypography(in: app)
+        XCTAssertTrue(app.staticTexts["实时预览"].waitForExistence(timeout: 6))
+        let font = app.sliders["typography-font"]
+        if !font.isHittable { app.swipeUp() }
+        if !font.isHittable { app.swipeUp() }
+        XCTAssertTrue(font.isHittable)
+        font.adjust(toNormalizedSliderPosition: 0.85)
+        let fontValue = app.staticTexts["typography-value-font"].label
+        XCTAssertNotEqual(fontValue, "17")
+        let name = "Layout " + String(UUID().uuidString.prefix(6))
+        let field = app.textFields["typography-template-name"]
+        if !field.isHittable { app.swipeDown() }
+        if !field.isHittable { app.swipeDown() }
+        XCTAssertTrue(field.isHittable)
+        field.tap()
+        field.typeText(name + "\n")
+        XCTAssertTrue(app.staticTexts["模板已保存"].waitForExistence(timeout: 6))
+        app.terminate()
+        app.launch()
+        openTypography(in: app)
+        let picker = app.buttons["typography-template-picker"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 6))
+        XCTAssertTrue(picker.label.contains(name))
+        if !font.isHittable { app.swipeUp() }
+        if !font.isHittable { app.swipeUp() }
+        XCTAssertEqual(app.staticTexts["typography-value-font"].label, fontValue)
+        screenshot("iphone-layout-persisted")
+    }
+
+    @MainActor
+    private func openTypography(in app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["settings"].waitForExistence(timeout: 10))
+        app.buttons["settings"].tap()
+        let entry = app.buttons["typography-settings"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 6))
+        entry.tap()
+        XCTAssertTrue(app.navigationBars["字幕排版"].waitForExistence(timeout: 6))
+    }
+
+    @MainActor
     private func application(in language: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(\(language))"]

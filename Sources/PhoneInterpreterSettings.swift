@@ -8,7 +8,7 @@ struct PhoneInterpreterSettings: View {
     @State private var path: [Destination] = []
 
     private enum Destination: Hashable {
-        case watchDisplay, advanced
+        case watchDisplay, typography, advanced
     }
 
     var body: some View {
@@ -25,12 +25,17 @@ struct PhoneInterpreterSettings: View {
                     Text("关闭播报后，手表仍会显示译文。")
                 }
 
+                Section {
+                    settingsRow("字幕排版", icon: "textformat", destination: .typography)
+                        .accessibilityIdentifier("typography-settings")
+                }
+
                 Section("手表字幕配色") {
                     ForEach(WatchCaptionTheme.allCases) { theme in
                         Button {
                             model.selectWatchCaptionTheme(theme)
                         } label: {
-                            HStack(spacing: 12) {
+                            HStack(spacing: 8) {
                                 RoundedRectangle(cornerRadius: 8)
                                     .fill(theme.card)
                                     .overlay {
@@ -45,7 +50,7 @@ struct PhoneInterpreterSettings: View {
                                     .frame(width: 36, height: 30)
                                     .accessibilityHidden(true)
                                 Text(interfaceText(theme.label)).foregroundStyle(InterpreterPalette.ink)
-                                Spacer(minLength: 6)
+                                Spacer(minLength: 8)
                                 if model.watchCaptionTheme == theme {
                                     Image(systemName: "checkmark")
                                         .font(.subheadline.weight(.semibold))
@@ -72,6 +77,8 @@ struct PhoneInterpreterSettings: View {
                 switch destination {
                 case .watchDisplay:
                     watchDisplay
+                case .typography:
+                    PhoneTypographySettings(captions: model.captions.isEmpty ? (model.history.first?.lines ?? []) : model.captions)
                 case .advanced:
                     PhoneInterpreterAdvancedSettings(model: model)
                 }
@@ -92,7 +99,7 @@ struct PhoneInterpreterSettings: View {
         Button {
             path.append(destination)
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 Image(systemName: icon)
                     .foregroundStyle(InterpreterPalette.brand)
                     .frame(width: 24)
@@ -101,7 +108,7 @@ struct PhoneInterpreterSettings: View {
                     Text(interfaceText(title)).foregroundStyle(InterpreterPalette.ink)
                     if let detail { Text(interfaceText(detail)).font(.footnote).foregroundStyle(InterpreterPalette.muted) }
                 }
-                Spacer(minLength: 6)
+                Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(InterpreterPalette.muted)
@@ -175,7 +182,7 @@ private struct PhoneInterpreterAdvancedSettings: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Text(label).foregroundStyle(InterpreterPalette.ink)
-                Spacer(minLength: 6)
+                Spacer(minLength: 8)
                 if selected {
                     Image(systemName: "checkmark")
                         .font(.subheadline.weight(.semibold))

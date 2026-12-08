@@ -3,6 +3,7 @@ import SwiftUI
 
 struct WatchInterpreterView: View {
     @ObservedObject var model: Interpreter
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.isLuminanceReduced) private var luminanceReduced
     @Environment(\.redactionReasons) private var redactionReasons
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -17,7 +18,7 @@ struct WatchInterpreterView: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 9) {
+                        LazyVStack(alignment: .leading, spacing: 8) {
                             if !model.running { standby }
                             if model.running && model.captions.isEmpty {
                                 VStack(alignment: .leading, spacing: 5) {
@@ -37,7 +38,7 @@ struct WatchInterpreterView: View {
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 5)
+                        .padding(.horizontal, 8)
                     }
                     .accessibilityIdentifier("watch-transcript")
                     .contentShape(Rectangle())
@@ -105,7 +106,7 @@ struct WatchInterpreterView: View {
 
     private var standby: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 7) {
+            HStack(alignment: .center, spacing: 8) {
                 InterpreterBrandMark(size: 28)
                 Text("UniVoice")
                     .font(.headline.weight(.semibold))
@@ -128,9 +129,10 @@ struct WatchInterpreterView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
+        .padding(8)
         .foregroundStyle(InterpreterPalette.ink)
-        .background(InterpreterPalette.paper, in: RoundedRectangle(cornerRadius: 16))
+        .background(InterpreterPalette.paper, in: RoundedRectangle(cornerRadius: 8))
+        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(InterpreterPalette.outline, lineWidth: 1 / max(1, displayScale)).allowsHitTesting(false) }
     }
 
     private var standbyDock: some View {
@@ -226,9 +228,9 @@ struct WatchInterpreterView: View {
                 .font(.caption.weight(.semibold))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .padding(.horizontal, 5)
+                .padding(.horizontal, 8)
                 .foregroundStyle(.white)
-                .background(InterpreterPalette.brand, in: RoundedRectangle(cornerRadius: 13))
+                .background(InterpreterPalette.brand, in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
     }
@@ -257,7 +259,7 @@ private struct WatchTranscriptRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(9)
-        .background(latest ? theme.card : Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 13))
+        .background(latest ? theme.card : Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .combine)
         .privacySensitive()
     }
@@ -400,7 +402,7 @@ private struct WatchVoiceChoice: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 7) {
+            HStack(spacing: 8) {
                 Text(interfaceText(title))
                 Spacer(minLength: 1)
                 if selected {

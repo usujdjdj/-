@@ -22,8 +22,8 @@ struct ConversationHistory: View {
             if model.history.isEmpty {
                 ScrollView {
                     historyEmpty
-                        .frame(maxWidth: 580)
-                        .padding(20)
+                        .padding(16)
+                        .frame(maxWidth: 720)
                         .frame(maxWidth: .infinity)
                 }
                 .background(InterpreterPalette.paper.ignoresSafeArea())
@@ -62,7 +62,7 @@ struct ConversationHistory: View {
             }
             Section {
                 if results.isEmpty {
-                    VStack(alignment: .leading, spacing: 9) {
+                    VStack(alignment: .leading, spacing: 8) {
                         Text("没有找到匹配的字幕").font(.headline)
                         Text("试试更短的关键词，或换用另一种语言搜索。")
                             .font(.subheadline).foregroundStyle(InterpreterPalette.muted)
@@ -123,7 +123,7 @@ private struct ConversationListRow: View {
     let conversation: SavedConversation
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(conversation.lines.first?.translated.isEmpty == false
                  ? conversation.lines.first?.translated ?? interfaceText("同传记录")
                  : conversation.lines.first?.original ?? interfaceText("同传记录"))
@@ -135,7 +135,7 @@ private struct ConversationListRow: View {
                 VStack(alignment: .leading, spacing: 3) { date; count }
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 8)
         .accessibilityElement(children: .combine)
     }
 
@@ -158,7 +158,7 @@ struct ConversationDetail: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 13) {
+            LazyVStack(alignment: .leading, spacing: 16) {
                 if let conversation, !conversation.lines.isEmpty {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(conversation.startedAt.formatted(date: .long, time: .omitted))
@@ -179,8 +179,8 @@ struct ConversationDetail: View {
                                    message: "这场同传没有保存字幕，或记录已被移除。")
                 }
             }
-            .frame(maxWidth: 608, alignment: .leading)
-            .padding(20)
+            .padding(16)
+            .frame(maxWidth: 720, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
         .background(InterpreterPalette.paper.ignoresSafeArea())
