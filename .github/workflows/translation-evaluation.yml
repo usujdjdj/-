@@ -1,0 +1,73 @@
+name: UniVoice offline translation acceptance
+on:
+  push:
+    branches: [codex/verify-zhvi-engines]
+
+permissions:
+  contents: read
+
+jobs:
+  engines:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - name: Add the isolated iOS benchmark target
+        run: |
+          ruby -ryaml <<'RUBY'
+          project = YAML.load_file("project.yml")
+          project["targets"]["InterpreterTranslationAcceptance"] = {
+            "type" => "bundle.unit-test",
+            "platform" => "iOS",
+            "sources" => ["benchmarks"],
+            "dependencies" => [{"target" => "Interpreter"}],
+            "settings" => {"base" => {
+              "GENERATE_INFOPLIST_FILE" => "YES",
+              "PRODUCT_BUNDLE_IDENTIFIER" => "com.prototype.zhvi.translationacceptance"
+            }}
+          }
+          project["schemes"]["Interpreter"]["test"]["targets"] = ["InterpreterTranslationAcceptance"]
+          File.write("project.yml", YAML.dump(project))
+          podfile = File.read("Podfile")
+          File.write("Podfile", podfile.sub(/^end$/, "  target 'InterpreterTranslationAcceptance' do\n    inherit! :search_paths\n  end\nend"))
+          RUBY
+          xcodegen generate
+          pod install
+      - name: Select and boot the newest available iPhone simulator
+        run: |
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          from collections import defaultdict
+          devices = json.load(sys.stdin)["devices"]
+          for runtime in sorted(devices, key=lambda key: tuple(int(x) for x in key.split("iOS-")[-1].split("-")) if "iOS-" in key else (), reverse=True):
+              phone = next((phone for phone in devices[runtime] if phone["name"].startswith("iPhone")), None)
+              if phone:
+                  print(phone["udid"])
+                  break
+          else:
+              raise SystemExit("No available iPhone simulator")
+          ')
+          echo "UNIVOICE_SIM_ID=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+      - name: Run Apple and Google MLKit on the same text
+        run: |
+          set -o pipefail
+          xcodebuild -workspace WatchInterpreter.xcworkspace -scheme Interpreter \
+            -destination "platform=iOS Simulator,id=$UNIVOICE_SIM_ID" \
+            -resultBundlePath EngineAcceptance.xcresult -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO test | tee /tmp/univoice-engine-results.log
+      - name: Export engine responses
+        if: always()
+        run: |
+          mkdir -p engine-results
+          if test -d EngineAcceptance.xcresult; then
+            xcrun xcresulttool export attachments --path EngineAcceptance.xcresult --output-path engine-results
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: UniVoice-engine-actual-responses
+          path: engine-results
+          if-no-files-found: warn
