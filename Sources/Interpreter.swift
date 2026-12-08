@@ -116,7 +116,10 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         #else
         // A reachability transition can happen while the wrist is lowered.
         // Terminate only when the existing audio watchdog detects missing PCM.
-        if value { publishWatchSpeechSetting() }
+        if value {
+            publishWatchSpeechSetting()
+            if running, let latest = captions.last { sendCaptionToWatch(latest, finalAt: nil) }
+        }
         #endif
     }
 
@@ -634,7 +637,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     }
 
     private var liveLines: [Int: LiveLine] = [:]
-    private var audioAt = Date.distantPast
+    private var audioAt: TimeInterval = 0
     private var watchdog: Task<Void, Never>?
     private var previousIdleTimerSetting: Bool?
     @Published private(set) var history: [SavedConversation] = []
@@ -1049,7 +1052,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         // when replayed and live PCM arrive back-to-back.
         DispatchQueue.main.async {
             guard self.running, self.runID == id, let model = self.model else { return }
-            self.audioAt = Date()
+            self.audioAt = receivedAt
             for update in self.assembler.ingestStreaming(samples, receivedAt: receivedAt) {
                 self.recognition.feed(update, model: model)
             }
@@ -1074,7 +1077,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             self?.finishUnrecognized(segment)
         }
         captions.removeAll()
-        audioAt = Date()
+        audioAt = ProcessInfo.processInfo.systemUptime
         running = true
         status = "正在听"
         syncPhoneIdleTimer()
@@ -1082,7 +1085,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 guard let self, self.runID == id, self.running else { return }
-                if Date().timeIntervalSince(self.audioAt) > InterpreterSessionConnection.audioGrace {
+                if ProcessInfo.processInfo.systemUptime - self.audioAt > InterpreterSessionConnection.audioGrace {
                     self.endSession()
                     self.status = "手表音频已中断，请在手表重新开始"
                     self.notifyWatch("没有收到手表声音，请重新开始")
@@ -1267,19 +1270,22 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             captions.sort { $0.id < $1.id }
         }
         if captions.count > 80 { captions.removeFirst(captions.count - 80) }
-        if link.isReachable {
-            var message: [String: Any] = ["session": runID, "segment": id, "source": caption.source,
-                                          "original": caption.original, "translated": caption.translated,
-                                          "final": final, "version": line.revision]
-            if let engine { message["engine"] = engine.rawValue }
-            if final { message["finalAt"] = now }
-            link.sendMessage(message, replyHandler: nil, errorHandler: nil)
-        }
+        sendCaptionToWatch(caption, finalAt: final ? now : nil)
         if final {
             remember(caption, session: runID)
             liveLines[id] = nil
             releaseBackgroundTimeIfIdle()
         }
+    }
+
+    private func sendCaptionToWatch(_ caption: Caption, finalAt: TimeInterval?) {
+        guard link.isReachable else { return }
+        var message: [String: Any] = ["session": runID, "segment": caption.id, "source": caption.source,
+                                      "original": caption.original, "translated": caption.translated,
+                                      "final": caption.final, "version": caption.version ?? 0]
+        if let engine = caption.engine { message["engine"] = engine.rawValue }
+        if let finalAt { message["finalAt"] = finalAt }
+        link.sendMessage(message, replyHandler: nil, errorHandler: nil)
     }
     #endif
 }

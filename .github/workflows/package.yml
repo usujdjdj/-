@@ -79,7 +79,7 @@ jobs:
           echo "INTERPRETER_SIM_ID=$iphone_id" >> "$GITHUB_ENV"
           xcrun simctl boot "$iphone_id"
           xcrun simctl bootstatus "$iphone_id" -b
-          xcrun simctl status_bar "$iphone_id" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
+          xcrun simctl status_bar "$iphone_id" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4
       - name: Verify navigation, settings, and large text
         run: |
           set -o pipefail

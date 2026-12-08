@@ -5,6 +5,7 @@ struct ConversationHistory: View {
     @ObservedObject var model: Interpreter
     @State private var search = ""
     @State private var pendingDeletion: String?
+    @State private var showingDeleteConfirmation = false
 
     private var results: [SavedConversation] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -35,17 +36,13 @@ struct ConversationHistory: View {
         .navigationTitle("历史记录")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
-        .confirmationDialog("删除这场同传记录？", isPresented: Binding(
-            get: { pendingDeletion != nil },
-            set: { if !$0 { pendingDeletion = nil } }
-        ), titleVisibility: .visible) {
+        .confirmationDialog("删除这场同传记录？", isPresented: $showingDeleteConfirmation,
+                            titleVisibility: .visible, presenting: pendingDeletion) { id in
             Button("删除记录", role: .destructive) {
-                guard let id = pendingDeletion,
-                      let index = model.history.firstIndex(where: { $0.id == id }) else { return }
+                guard let index = model.history.firstIndex(where: { $0.id == id }) else { return }
                 model.deleteHistory(IndexSet(integer: index))
-                pendingDeletion = nil
             }
-            Button("取消", role: .cancel) { pendingDeletion = nil }
+            Button("取消", role: .cancel) { }
         } message: {
             Text("这场记录中的定稿字幕会从 iPhone 移除。")
         }
@@ -82,14 +79,14 @@ struct ConversationHistory: View {
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button {
-                            pendingDeletion = conversation.id
+                            confirmDeletion(conversation.id)
                         } label: {
                             Label("删除", systemImage: "trash")
                         }
                         .tint(.red)
                     }
                     .accessibilityAction(named: Text("删除记录")) {
-                        pendingDeletion = conversation.id
+                        confirmDeletion(conversation.id)
                     }
                 }
             } footer: {
@@ -97,6 +94,11 @@ struct ConversationHistory: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
+    }
+
+    private func confirmDeletion(_ id: String) {
+        pendingDeletion = id
+        showingDeleteConfirmation = true
     }
 
     @ViewBuilder
