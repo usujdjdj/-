@@ -215,26 +215,12 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             try audio.setCategory(.playAndRecord, mode: .default)
             speech.delegate = self
             try audio.setActive(true)
-            let engine = AVAudioEngine()
-            let input = engine.inputNode
-            // Check the actual route after enabling processing; unsupported
-            // routes keep the microphone data in the playback ring instead.
-            try? input.setVoiceProcessingEnabled(true)
-            let format = input.outputFormat(forBus: 0)
-            guard format.sampleRate > 0, format.channelCount > 0,
-                  let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000,
-                                             channels: 1, interleaved: false),
-                  let converter = AVAudioConverter(from: format, to: target) else {
-                throw LocalError.message("手表麦克风不可用")
+            let sender: PacketSender
+            do {
+                sender = try startMicrophone(id: id, voiceProcessing: true)
+            } catch {
+                sender = try startMicrophone(id: id, voiceProcessing: false)
             }
-            let sender = PacketSender(session: link, id: id, converter: converter, target: target,
-                                      voiceProcessing: input.isVoiceProcessingEnabled)
-            let gate = playbackGate
-            input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-                sender.accept(buffer, gate: gate)
-            }
-            self.engine = engine
-            try engine.start()
             status = "已收音，正在连接手机…"
             try await beginOnPhone(id)
             guard startAttemptID == id else { throw CancellationError() }
@@ -252,6 +238,35 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             if engine != nil { stop(send: false) }
             try? AVAudioSession.sharedInstance().setActive(false)
             status = error.localizedDescription
+        }
+    }
+
+    private func startMicrophone(id: String, voiceProcessing: Bool) throws -> PacketSender {
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+        if voiceProcessing { try input.setVoiceProcessingEnabled(true) }
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0,
+              let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000,
+                                         channels: 1, interleaved: false),
+              let converter = AVAudioConverter(from: format, to: target) else {
+            throw LocalError.message("手表麦克风不可用")
+        }
+        let sender = PacketSender(session: link, id: id, converter: converter, target: target,
+                                  voiceProcessing: input.isVoiceProcessingEnabled)
+        let gate = playbackGate
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            sender.accept(buffer, gate: gate)
+        }
+        do {
+            try engine.start()
+            self.engine = engine
+            latencyLog.notice("run=\(id, privacy: .public) watch_voice_processing=\(input.isVoiceProcessingEnabled)")
+            return sender
+        } catch {
+            input.removeTap(onBus: 0)
+            engine.stop()
+            throw error
         }
     }
 

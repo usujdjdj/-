@@ -39,6 +39,7 @@ final class AppleOfflineSpeech {
     struct Update: Sendable {
         let text: String
         let confidence: Float?
+        let observedAt: UInt64
         let final: Bool
         let failed: Bool
     }
@@ -55,11 +56,12 @@ final class AppleOfflineSpeech {
             request.shouldReportPartialResults = true
             request.taskHint = .dictation
             task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+                let observedAt = DispatchTime.now().uptimeNanoseconds
                 let segments = result?.bestTranscription.segments ?? []
                 let confidence = segments.map(\.confidence).filter { $0 > 0 }
                 let update = Update(text: result?.bestTranscription.formattedString ?? "",
                                     confidence: confidence.isEmpty ? nil : confidence.reduce(0, +) / Float(confidence.count),
-                                    final: result?.isFinal == true, failed: error != nil)
+                                    observedAt: observedAt, final: result?.isFinal == true, failed: error != nil)
                 Task { @MainActor [weak self] in
                     guard self?.task != nil else { return }
                     receive(update)

@@ -19,6 +19,7 @@ final class LiveSpeechPipeline {
         let appleLocale: String?
         var apple: AppleOfflineSpeech.Stream?
         var appleFailed = false
+        var lastAppleUpdate: UInt64 = 0
         var languageUncertain = false
         var race = RecognitionRace()
         var finalJob: PhraseJob?
@@ -109,9 +110,8 @@ final class LiveSpeechPipeline {
                 for stale in Array(segments.values) where stale.id < oldest && stale.whisper == nil {
                     close(stale, success: false)
                 }
-                let locale = choice == .apple
-                    ? [language.source, "zh", "vi"].compactMap { $0 }.first { apple.canRecognize($0) }
-                    : nil
+                let candidates = language.source.map { [$0] } ?? ["zh", "vi"]
+                let locale = choice == .apple ? candidates.first { apple.canRecognize($0) } : nil
                 segment = Segment(id: id, startedAt: startedAt, appleLocale: locale)
                 segments[id] = segment
                 startApple(segment)
@@ -145,8 +145,10 @@ final class LiveSpeechPipeline {
     }
 
     private func handleApple(_ update: AppleOfflineSpeech.Update, source: String, segment: Segment) {
+        guard update.observedAt > segment.lastAppleUpdate else { return }
+        segment.lastAppleUpdate = update.observedAt
         let text = update.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let evidence = Self.languageEvidence(text)
+        let evidence = Self.languageEvidence(text, presumed: language.source)
         let plausible = !text.isEmpty && !TranscriptQuality.hasRepetitionLoop(text)
             && (evidence == source || (evidence == nil && language.source == source))
             && (update.confidence.map { $0 >= 0.45 } ?? true)
@@ -162,11 +164,17 @@ final class LiveSpeechPipeline {
             }
             let firstDraft = segment.race.draftWinner == nil
             if segment.race.accept(.apple, final: false) {
-                if firstDraft && segment.finalJob == nil { cancelWhisper(segment) }
+                if firstDraft && segment.finalJob == nil {
+                    if evidence == source && text.count >= 3 {
+                        language.observe(source, segment: segment.id)
+                    }
+                    cancelWhisper(segment)
+                }
                 accept(.init(text: text, source: source, engine: "Apple", final: false), segment: segment)
             }
         }
         if update.final || update.failed {
+            if update.failed && segment.previous == nil { segment.languageUncertain = true }
             segment.appleFailed = true
             segment.cancelApple()
             if segment.finalJob != nil && segment.whisper == nil { close(segment, success: false) }
@@ -223,7 +231,7 @@ final class LiveSpeechPipeline {
               segment.race.draftWinner != .apple, tokenCount > segment.tokenCount else { return }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.count >= 2, !TranscriptQuality.hasRepetitionLoop(text) else { return }
-        if let evidence = Self.languageEvidence(text), evidence != source {
+        if let evidence = Self.languageEvidence(text, presumed: source), evidence != source {
             segment.languageUncertain = true
             return
         }
@@ -243,16 +251,16 @@ final class LiveSpeechPipeline {
         segment.ticket = nil
 
         let text = result?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let source = result?.language
-        let evidence = Self.languageEvidence(text)
+        let evidence = Self.languageEvidence(text, presumed: result?.language)
+        let source = evidence ?? result?.language
         let plausible = !text.isEmpty && !TranscriptQuality.hasRepetitionLoop(text)
-            && (source == "zh" || source == "vi") && (evidence == nil || evidence == source)
+            && (source == "zh" || source == "vi")
             && result?.segments.contains(where: { $0.avgLogprob >= -1.0 && $0.noSpeechProb < 0.6 }) == true
         if !plausible {
             segment.languageUncertain = true
             language.observe(nil, segment: segment.id)
         }
-        if plausible, let source, wasProbe {
+        if plausible, let source, wasProbe || source != language.source {
             language.observe(source, segment: segment.id)
             segment.languageUncertain = false
         }
@@ -291,10 +299,14 @@ final class LiveSpeechPipeline {
         if !success { discarded?(segment.id) }
     }
 
-    private static func languageEvidence(_ text: String) -> String? {
+    private static func languageEvidence(_ text: String, presumed: String?) -> String? {
         if text.unicodeScalars.contains(where: { (0x3400...0x9fff).contains($0.value) }) { return "zh" }
+        // In an established Vietnamese turn, ASCII names or words without
+        // diacritics do not warrant another language classifier invocation.
+        guard presumed != "vi", text.unicodeScalars.filter({ CharacterSet.letters.contains($0) }).count >= 3 else {
+            return nil
+        }
         let recognizer = NLLanguageRecognizer()
-        recognizer.languageConstraints = [.vietnamese, .simplifiedChinese]
         recognizer.processString(text)
         if let vietnamese = recognizer.languageHypotheses(withMaximum: 2)[.vietnamese], vietnamese >= 0.8 {
             return "vi"
