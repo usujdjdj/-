@@ -162,62 +162,56 @@ struct WatchInterpreterView: View {
     }
 
     private var runningHeader: some View {
-        HStack(spacing: 3) {
-            Button {
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { controlsHidden = true }
-            } label: {
-                Label(model.reachable ? model.status : "正在重连 iPhone", systemImage: "waveform")
-                    .font(.caption2.weight(.medium))
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(InterpreterPalette.watchBlue)
-            .accessibilityHint("隐藏同传控件")
-            Button {
-                Task { await model.toggle() }
-            } label: {
-                Image(systemName: "stop.fill")
-                    .font(.caption.weight(.semibold))
-                    .frame(width: 31, height: 31)
-                    .background(Color(red: 0.38, green: 0.15, blue: 0.19), in: Circle())
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("停止同传")
-            .accessibilityIdentifier("watch-stop")
+        Button {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { controlsHidden = true }
+        } label: {
+            Label(model.reachable ? model.status : "正在重连 iPhone", systemImage: "waveform")
+                .font(.caption2.weight(.medium))
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .foregroundStyle(InterpreterPalette.watchBlue)
+        .accessibilityHint("隐藏会话状态")
     }
 
-    @ViewBuilder
     private func runningDock(jump: @escaping () -> Void) -> some View {
-        if controlsHidden || !following {
-            HStack(spacing: 3) {
-                if !following {
-                    Button(action: jump) {
-                        Label("最新", systemImage: "arrow.down")
-                            .font(.caption2.weight(.semibold))
-                            .frame(minHeight: 44)
-                            .padding(.horizontal, 6)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+        HStack(spacing: 3) {
+            if !following {
+                Button(action: jump) {
+                    Image(systemName: "arrow.down")
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                Spacer(minLength: 0)
-                if controlsHidden {
-                    Button(action: revealControls) {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.body.weight(.medium))
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("显示同传控件")
-                    .accessibilityIdentifier("watch-reveal")
-                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("回到最新字幕")
             }
-            .foregroundStyle(InterpreterPalette.watchBlue)
+
+            Button(role: .destructive) {
+                Task { await model.toggle() }
+            } label: {
+                ViewThatFits(in: .horizontal) {
+                    Label("结束同传", systemImage: "stop.fill").fixedSize()
+                    Image(systemName: "stop.fill")
+                }
+                .font(.caption.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.bordered)
+            .accessibilityLabel("结束同传")
+            .accessibilityIdentifier("watch-stop")
+
+            if controlsHidden {
+                Button(action: revealControls) {
+                    Image(systemName: "ellipsis.circle")
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("显示同传控件")
+                .accessibilityIdentifier("watch-reveal")
+            }
         }
     }
 

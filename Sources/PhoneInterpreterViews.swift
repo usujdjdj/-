@@ -17,8 +17,10 @@ struct PhoneInterpreterView: View {
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        if typeSize.isAccessibilitySize { statuses }
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        if typeSize.isAccessibilitySize {
+                            statuses.padding(.bottom, 12)
+                        }
                         if model.captions.isEmpty {
                             entryState
                         } else {
@@ -26,9 +28,12 @@ struct PhoneInterpreterView: View {
                                 InterpreterStatusPill(title: model.status, icon: "info.circle",
                                                       foreground: InterpreterPalette.warning,
                                                       background: InterpreterPalette.warningPaper)
+                                    .padding(.bottom, 12)
                             }
                             ForEach(model.captions) { caption in
-                                PhoneTranscriptRow(caption: caption, emphasized: caption.id == model.captions.last?.id)
+                                if caption.id != model.captions.first?.id { Divider() }
+                                PhoneTranscriptRow(caption: caption, emphasized: caption.id == model.captions.last?.id,
+                                                   usesFlatLayout: true)
                                     .id(caption.id)
                             }
                         }
@@ -96,21 +101,11 @@ struct PhoneInterpreterView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 11) {
-            if typeSize.isAccessibilitySize {
-                HStack {
-                    InterpreterBrandMark(size: 40)
-                    Spacer()
-                    tools
-                }
-                heading
-            } else {
-                HStack(alignment: .center, spacing: 12) {
-                    InterpreterBrandMark(size: 45)
-                    heading
-                    Spacer(minLength: 0)
-                    tools
-                }
+            HStack {
+                Spacer()
+                tools
             }
+            heading
             if !typeSize.isAccessibilitySize { statuses }
         }
         .frame(maxWidth: 608, alignment: .leading)
@@ -118,11 +113,7 @@ struct PhoneInterpreterView: View {
         .padding(.top, 8)
         .padding(.bottom, 14)
         .frame(maxWidth: .infinity)
-        .background(.white)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(InterpreterPalette.outline).frame(height: 1)
-                .accessibilityHidden(true)
-        }
+        .background(.regularMaterial)
     }
 
     private var statuses: some View {
@@ -141,16 +132,18 @@ struct PhoneInterpreterView: View {
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("中越同传")
-                .font(.title2.weight(.bold))
-                .foregroundStyle(InterpreterPalette.ink)
+            Text("同传")
+                .font(.largeTitle.weight(.bold))
+                .foregroundStyle(.primary)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("phone-title")
-            if !typeSize.isAccessibilitySize {
-                Text("中文 ↔ Tiếng Việt")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(InterpreterPalette.muted)
-            }
+            Text("中文 ↔ Tiếng Việt")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.vertical, 9)
+                .frame(maxWidth: .infinity)
+                .background(.background, in: RoundedRectangle(cornerRadius: 10))
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -190,10 +183,7 @@ struct PhoneInterpreterView: View {
     private func toolIcon(_ symbol: String, active: Bool = false) -> some View {
         Image(systemName: symbol)
             .font(.system(size: 17, weight: .medium))
-            .foregroundStyle(active ? InterpreterPalette.brand : InterpreterPalette.ink)
-            .frame(width: 38, height: 38)
-            .background(active ? InterpreterPalette.bluePaper : InterpreterPalette.paper,
-                        in: RoundedRectangle(cornerRadius: 13))
+            .foregroundStyle(active ? Color.accentColor : Color.primary)
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
     }
@@ -330,6 +320,7 @@ extension PhoneStateCard where Action == EmptyView {
 struct PhoneTranscriptRow: View {
     let caption: Caption
     var emphasized = false
+    var usesFlatLayout = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -339,8 +330,8 @@ struct PhoneTranscriptRow: View {
             }
             if !caption.translated.isEmpty {
                 Text(caption.translated)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(InterpreterPalette.ink)
+                    .font(translationFont)
+                    .foregroundStyle(.primary)
                     .lineSpacing(5)
                 Text(caption.original)
                     .font(.subheadline)
@@ -356,12 +347,17 @@ struct PhoneTranscriptRow: View {
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .background(.white, in: RoundedRectangle(cornerRadius: 18))
-        .overlay {
-            RoundedRectangle(cornerRadius: 18)
-                .strokeBorder(emphasized ? InterpreterPalette.brand.opacity(0.34) : InterpreterPalette.outline,
-                              lineWidth: 1)
-                .allowsHitTesting(false)
+        .background {
+            if usesFlatLayout {
+                Rectangle().fill(.background)
+            } else {
+                RoundedRectangle(cornerRadius: 18)
+                    .fill(.white)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 18)
+                            .strokeBorder(InterpreterPalette.outline, lineWidth: 1)
+                    }
+            }
         }
         .contextMenu {
             if caption.final {
@@ -369,6 +365,11 @@ struct PhoneTranscriptRow: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private var translationFont: Font {
+        if emphasized { return .title2.weight(.semibold) }
+        return usesFlatLayout ? .body.weight(.medium) : .title3.weight(.semibold)
     }
 
     private var direction: some View {
