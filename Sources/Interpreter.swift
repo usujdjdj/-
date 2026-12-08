@@ -510,6 +510,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
     @Published private(set) var translationBackendStatus = "Google 离线"
     private var appleTranslator: Any?
     private var appleCheck: Task<Void, Never>?
+    private var didCheckOnOpen = false
     private var modelIssue = "请先在 iPhone 准备离线模型"
     private var model: WhisperKit?
     private var zhToVi: Translator?
