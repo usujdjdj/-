@@ -1,0 +1,93 @@
+workflows:
+  univoice-release:
+    name: UniVoice release verification
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    environment:
+      xcode: "26.6"
+      cocoapods: default
+    scripts:
+      - name: Verify release source and templates
+        script: |
+          set -euo pipefail
+          swiftc Sources/InterfaceLocalization.swift Sources/PhraseAssembler.swift Sources/CaptionScript.swift Sources/SpeechVoiceSelection.swift Sources/TranslationBackend.swift Sources/TranscriptTypography.swift Tests/main.swift -o /tmp/phrase-checks
+          /tmp/phrase-checks
+          if git grep -niE '\b(todo|mock|demo|beta|debug)\b|console\.log|#Preview|（试验）|（试用）' -- Sources Resources WatchShortcut; then
+            echo "Release marker found in production sources or resources."
+            exit 1
+          fi
+      - name: Prepare Xcode workspace
+        script: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -showsdks
+          swift --version
+          brew list --versions xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+          pod install
+      - name: Build and inspect the unsigned IPA
+        script: |
+          set -euo pipefail
+          xcodebuild -workspace WatchInterpreter.xcworkspace -scheme Interpreter \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          (
+          mkdir -p staging/Payload
+          ditto build/Build/Products/Release-iphoneos/Interpreter.app staging/Payload/Interpreter.app
+          test -d staging/Payload/Interpreter.app/Watch/InterpreterWatch.app
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons' staging/Payload/Interpreter.app/Info.plist
+          test -s staging/Payload/Interpreter.app/Watch/InterpreterWatch.app/Assets.car
+          watch_plist=staging/Payload/Interpreter.app/Watch/InterpreterWatch.app/Info.plist
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes:0' "$watch_plist")" = audio
+          test "$(/usr/libexec/PlistBuddy -c 'Print :WKSupportsAlwaysOnDisplay' "$watch_plist")" = true
+          iphone_plist=staging/Payload/Interpreter.app/Info.plist
+          for key in CFBundleShortVersionString CFBundleVersion; do
+            test "$(/usr/libexec/PlistBuddy -c "Print :$key" "$watch_plist")" = "$(/usr/libexec/PlistBuddy -c "Print :$key" "$iphone_plist")"
+          done
+          shortcut_plist=staging/Payload/Interpreter.app/Watch/InterpreterWatch.app/PlugIns/InterpreterWatchShortcut.appex/Info.plist
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$shortcut_plist")" = com.apple.widgetkit-extension
+          for key in CFBundleShortVersionString CFBundleVersion; do
+            test "$(/usr/libexec/PlistBuddy -c "Print :$key" "$shortcut_plist")" = "$(/usr/libexec/PlistBuddy -c "Print :$key" "$watch_plist")"
+          done
+          for bundle in Payload/Interpreter.app Payload/Interpreter.app/Watch/InterpreterWatch.app Payload/Interpreter.app/Watch/InterpreterWatch.app/PlugIns/InterpreterWatchShortcut.appex; do
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "staging/$bundle/Info.plist")" = UniVoice
+            for locale in zh-Hans en vi ko ru; do
+              test -s "staging/$bundle/$locale.lproj/Localizable.strings"
+              test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "staging/$bundle/$locale.lproj/InfoPlist.strings")" = UniVoice
+            done
+          done
+          cd staging
+          zip -qry ../WatchInterpreter-unsigned.ipa Payload
+          )
+          shasum -a 256 WatchInterpreter-unsigned.ipa > WatchInterpreter-unsigned.ipa.sha256
+      - name: Run iPhone simulator checks
+        script: |
+          set -euo pipefail
+          iphone_id=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = [d for runtime, items in json.load(sys.stdin)["devices"].items()
+                     if "iOS" in runtime for d in items if d["name"].startswith("iPhone")]
+          if not devices:
+              raise SystemExit("No iPhone simulator is installed")
+          print(sorted(devices, key=lambda d: (not d["name"].endswith("e"), d["name"]))[0]["udid"])
+          ')
+          xcrun simctl boot "$iphone_id"
+          xcrun simctl bootstatus "$iphone_id" -b
+          xcrun simctl ui "$iphone_id" appearance dark
+          set +e
+          xcodebuild -workspace WatchInterpreter.xcworkspace -scheme Interpreter \
+            -destination "platform=iOS Simulator,id=$iphone_id" \
+            -resultBundlePath InterpreterUI.xcresult -parallel-testing-enabled NO -quiet \
+            CODE_SIGNING_ALLOWED=NO test | tee interpreter-ui-tests.log
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ -d InterpreterUI.xcresult ]; then
+            xcrun xcresulttool export attachments --path InterpreterUI.xcresult --output-path interface-captures
+            xcrun xcresulttool get test-results summary --path InterpreterUI.xcresult > interface-captures/test-summary.json
+          fi
+          exit "$result"
+    artifacts:
+      - WatchInterpreter-unsigned.ipa
+      - WatchInterpreter-unsigned.ipa.sha256
+      - interpreter-ui-tests.log
+      - interface-captures/**
