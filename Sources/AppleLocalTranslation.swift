@@ -1,6 +1,5 @@
-#if os(iOS) && canImport(Translation) && canImport(FoundationModels) && compiler(>=6.2)
+#if os(iOS) && canImport(Translation) && compiler(>=6.2)
 import Foundation
-import FoundationModels
 import Translation
 
 @available(iOS 26.4, *)
@@ -11,10 +10,6 @@ final class AppleLocalTranslation {
     private var sessions: [String: TranslationSession] = [:]
 
     func checkAvailability() async -> (ready: Bool, status: String) {
-        guard SystemLanguageModel.default.isAvailable else {
-            return (false, "Apple Intelligence 未就绪，当前用 Google 离线")
-        }
-
         let availability = LanguageAvailability(preferredStrategy: .highFidelity)
         let zhToVi = await availability.status(from: chinese, to: vietnamese)
         let viToZh = await availability.status(from: vietnamese, to: chinese)
@@ -26,9 +21,6 @@ final class AppleLocalTranslation {
     }
 
     func translate(_ text: String, source: String) async throws -> String {
-        guard SystemLanguageModel.default.isAvailable else {
-            throw LocalError.message("Apple Intelligence 未就绪")
-        }
         let session: TranslationSession
         if let cached = sessions[source] {
             session = cached

@@ -186,7 +186,8 @@ struct SpeechPauseWindow {
 }
 
 struct PlaybackAudioBuffer {
-    private var storage = [Data?](repeating: nil, count: 64)
+    // ~19 s of 100 ms packets: a long utterance must not overwrite the opening of a reply.
+    private var storage = [Data?](repeating: nil, count: 192)
     private var head = 0
     private(set) var count = 0
 
@@ -377,3 +378,4 @@ enum SpeechRecognitionChoice: String, CaseIterable {
         }
     }
 }
+
