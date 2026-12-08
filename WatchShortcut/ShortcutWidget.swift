@@ -57,8 +57,8 @@ struct InterpreterShortcutWidget: Widget {
         StaticConfiguration(kind: "dev.zhvi.watch-shortcut", provider: InterpreterShortcutProvider()) { _ in
             InterpreterShortcutView()
         }
-        .configurationDisplayName("中越同传")
-        .description("从表盘或智能叠放打开中越同传。")
+        .configurationDisplayName(Text("中越同传"))
+        .description(Text("从表盘或智能叠放打开中越同传。"))
         .supportedFamilies([.accessoryCircular, .accessoryInline, .accessoryRectangular])
     }
 }

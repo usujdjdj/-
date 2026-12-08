@@ -38,7 +38,7 @@ struct InterpreterStatusPill: View {
     var background = InterpreterPalette.paper
 
     var body: some View {
-        Label(title, systemImage: icon)
+        Label(interfaceText(title), systemImage: icon)
             .font(.caption.weight(.semibold))
             .foregroundStyle(foreground)
             .padding(.horizontal, 10)
@@ -49,7 +49,7 @@ struct InterpreterStatusPill: View {
 }
 
 extension Caption {
-    var directionTitle: String { source == "zh" ? "中文 → 越南语" : "越南语 → 中文" }
+    var directionTitle: String { interfaceText(source == "zh" ? "中文 → 越南语" : "越南语 → 中文") }
 
     var shareText: String {
         [directionTitle, original, translated].filter { !$0.isEmpty }.joined(separator: "\n")

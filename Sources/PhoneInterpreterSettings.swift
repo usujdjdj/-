@@ -44,7 +44,7 @@ struct PhoneInterpreterSettings: View {
                                     }
                                     .frame(width: 36, height: 30)
                                     .accessibilityHidden(true)
-                                Text(theme.label).foregroundStyle(InterpreterPalette.ink)
+                                Text(interfaceText(theme.label)).foregroundStyle(InterpreterPalette.ink)
                                 Spacer(minLength: 6)
                                 if model.watchCaptionTheme == theme {
                                     Image(systemName: "checkmark")
@@ -98,8 +98,8 @@ struct PhoneInterpreterSettings: View {
                     .frame(width: 24)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(title).foregroundStyle(InterpreterPalette.ink)
-                    if let detail { Text(detail).font(.footnote).foregroundStyle(InterpreterPalette.muted) }
+                    Text(interfaceText(title)).foregroundStyle(InterpreterPalette.ink)
+                    if let detail { Text(interfaceText(detail)).font(.footnote).foregroundStyle(InterpreterPalette.muted) }
                 }
                 Spacer(minLength: 6)
                 Image(systemName: "chevron.right")
@@ -111,8 +111,8 @@ struct PhoneInterpreterSettings: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityHint(detail ?? "")
+        .accessibilityLabel(interfaceText(title))
+        .accessibilityHint(interfaceText(detail ?? ""))
     }
 
     private var watchDisplay: some View {
@@ -138,7 +138,7 @@ private struct PhoneInterpreterAdvancedSettings: View {
         List {
             Section {
                 ForEach(SpeechRecognitionChoice.allCases, id: \.rawValue) { choice in
-                    optionRow(choice.label, selected: model.speechBackend == choice) {
+                    optionRow(interfaceText(choice.label), selected: model.speechBackend == choice) {
                         model.chooseSpeechBackend(choice)
                     }
                     .accessibilityIdentifier("speech-option-\(choice.rawValue)")
@@ -151,12 +151,12 @@ private struct PhoneInterpreterAdvancedSettings: View {
             } header: {
                 Text("语音识别")
             } footer: {
-                Text(model.speechBackendStatus)
+                Text(interfaceText(model.speechBackendStatus))
             }
 
             Section {
                 ForEach(TranslationBackend.allCases) { backend in
-                    optionRow(backend.menuLabel, selected: model.translationBackend == backend) {
+                    optionRow(interfaceText(backend.menuLabel), selected: model.translationBackend == backend) {
                         model.chooseTranslationBackend(backend)
                     }
                     .accessibilityIdentifier("translation-option-\(backend.rawValue)")
@@ -164,7 +164,7 @@ private struct PhoneInterpreterAdvancedSettings: View {
             } header: {
                 Text("文字翻译")
             } footer: {
-                if model.translationBackend == .apple { Text(model.translationBackendStatus) }
+                if model.translationBackend == .apple { Text(interfaceText(model.translationBackendStatus)) }
             }
         }
         .navigationTitle("高级设置")

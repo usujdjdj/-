@@ -1,5 +1,6 @@
 name: WatchInterpreter
 options:
+  developmentLanguage: zh-Hans
   deploymentTarget:
     iOS: '17.0'
     watchOS: '10.0'
@@ -17,7 +18,7 @@ targets:
   Interpreter:
     type: application
     platform: iOS
-    sources: [Sources, Artwork/iOS/Assets.xcassets]
+    sources: [Sources, Artwork/iOS/Assets.xcassets, Resources/Interface, Resources/iOS]
     settings:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -48,10 +49,11 @@ targets:
   InterpreterWatch:
     type: application
     platform: watchOS
-    sources: [Sources, Artwork/Watch/Assets.xcassets]
+    sources: [Sources, Artwork/Watch/Assets.xcassets, Resources/Interface, Resources/Watch]
     info:
       path: Artwork/Watch/Info.plist
       properties:
+        CFBundleDevelopmentRegion: '$(DEVELOPMENT_LANGUAGE)'
         CFBundleShortVersionString: '$(MARKETING_VERSION)'
         CFBundleVersion: '$(CURRENT_PROJECT_VERSION)'
         CFBundleDisplayName: 中越同传
@@ -73,7 +75,7 @@ targets:
   InterpreterWatchShortcut:
     type: app-extension
     platform: watchOS
-    sources: [WatchShortcut/ShortcutWidget.swift]
+    sources: [WatchShortcut/ShortcutWidget.swift, Resources/Interface, Resources/Shortcut]
     info:
       path: WatchShortcut/Info.plist
       properties:

@@ -472,7 +472,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
         guard !running && !starting else { return }
         stopWatchVoicePreview()
         guard let voice = voiceForWatch(language) else {
-            speechPreviewStatus = "手表没有可用的\(language.title)语音"
+            speechPreviewStatus = interfaceFormat("手表没有可用的%@语音", language.title)
             return
         }
         do {
@@ -483,7 +483,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             let sample = language == .mandarin ? "你好，欢迎使用中越同传。" : "Xin chào. Rất vui được gặp bạn."
             let utterance = makeWatchUtterance(sample, voice: voice)
             previewUtteranceID = ObjectIdentifier(utterance)
-            speechPreviewStatus = "试听：\(voice.name)"
+            speechPreviewStatus = interfaceFormat("试听：%@", voice.name)
             speech.speak(utterance)
         } catch {
             try? AVAudioSession.sharedInstance().setActive(false)
@@ -921,11 +921,11 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
             let hasVietnamese = Self.hasLanguage(.vietnamese)
             if !allowDownload && (cached == nil || !hasChinese || !hasVietnamese) {
                 let missing = [(cached == nil, "语音模型"), (!hasChinese, "中文包"), (!hasVietnamese, "越南语包")]
-                    .filter { $0.0 }.map { $0.1 }.joined(separator: "、")
+                    .filter { $0.0 }.map { interfaceText($0.1) }.formatted(.list(type: .and))
                 cachedModelFailed = true
                 preparationIssue = .missing
-                status = "缺少\(missing)，请在 iPhone 上用 Wi-Fi 下载"
-                modelIssue = status
+                status = interfaceFormat("缺少%@，请在 iPhone 上用 Wi-Fi 下载", missing)
+                modelIssue = "请先在 iPhone 准备离线模型"
                 return
             }
             let folder: URL
@@ -1345,7 +1345,7 @@ final class Interpreter: NSObject, ObservableObject, WCSessionDelegate {
 
 enum LocalError: LocalizedError {
     case message(String)
-    var errorDescription: String? { switch self { case .message(let text): return text } }
+    var errorDescription: String? { switch self { case .message(let text): return interfaceText(text) } }
 }
 
 @main

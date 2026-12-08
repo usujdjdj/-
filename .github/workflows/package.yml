@@ -5,6 +5,7 @@ on:
     paths:
       - 'Sources/**'
       - 'Artwork/**'
+      - 'Resources/**'
       - 'WatchShortcut/**'
       - 'Tests/**'
       - 'UITests/**'
@@ -22,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test caption segmentation, local voices and startup buffering
         run: |
-          swiftc Sources/PhraseAssembler.swift Sources/CaptionScript.swift Sources/SpeechVoiceSelection.swift Sources/TranslationBackend.swift Tests/main.swift -o /tmp/phrase-checks
+          swiftc Sources/InterfaceLocalization.swift Sources/PhraseAssembler.swift Sources/CaptionScript.swift Sources/SpeechVoiceSelection.swift Sources/TranslationBackend.swift Tests/main.swift -o /tmp/phrase-checks
           /tmp/phrase-checks
       - run: brew install xcodegen
       - run: xcodegen generate
@@ -50,6 +51,12 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$shortcut_plist")" = com.apple.widgetkit-extension
           for key in CFBundleShortVersionString CFBundleVersion; do
             test "$(/usr/libexec/PlistBuddy -c "Print :$key" "$shortcut_plist")" = "$(/usr/libexec/PlistBuddy -c "Print :$key" "$watch_plist")"
+          done
+          for locale in zh-Hans en vi ko ru; do
+            for bundle in Payload/Interpreter.app Payload/Interpreter.app/Watch/InterpreterWatch.app Payload/Interpreter.app/Watch/InterpreterWatch.app/PlugIns/InterpreterWatchShortcut.appex; do
+              test -s "staging/$bundle/$locale.lproj/Localizable.strings"
+              test -s "staging/$bundle/$locale.lproj/InfoPlist.strings"
+            done
           done
           cd staging
           zip -qry ../WatchInterpreter-unsigned.ipa Payload

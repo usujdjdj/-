@@ -5,7 +5,7 @@ enum WatchSpeechLanguage: String, CaseIterable, Identifiable {
     case vietnamese = "vi-VN"
 
     var id: String { rawValue }
-    var title: String { self == .mandarin ? "中文" : "越南语" }
+    var title: String { interfaceText(self == .mandarin ? "中文" : "越南语") }
 
     func matches(_ tag: String) -> Bool {
         let code = tag.lowercased().replacingOccurrences(of: "_", with: "-")

@@ -125,8 +125,8 @@ private struct ConversationListRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(conversation.lines.first?.translated.isEmpty == false
-                 ? conversation.lines.first?.translated ?? "同传记录"
-                 : conversation.lines.first?.original ?? "同传记录")
+                 ? conversation.lines.first?.translated ?? interfaceText("同传记录")
+                 : conversation.lines.first?.original ?? interfaceText("同传记录"))
                 .font(.body.weight(.semibold))
                 .foregroundStyle(InterpreterPalette.ink)
                 .lineLimit(2)
@@ -145,7 +145,7 @@ private struct ConversationListRow: View {
     }
 
     private var count: some View {
-        Text("\(conversation.lines.count) 条字幕")
+        Text(interfaceFormat("%lld 条字幕", Int64(conversation.lines.count)))
             .font(.caption).foregroundStyle(InterpreterPalette.muted)
     }
 }
@@ -165,7 +165,8 @@ struct ConversationDetail: View {
                             .font(.title2.weight(.semibold))
                             .foregroundStyle(InterpreterPalette.ink)
                             .accessibilityAddTraits(.isHeader)
-                        Text("\(conversation.startedAt.formatted(date: .omitted, time: .shortened)) · \(conversation.lines.count) 条字幕")
+                        Text(interfaceFormat("%@ · %lld 条字幕", conversation.startedAt.formatted(date: .omitted, time: .shortened),
+                                             Int64(conversation.lines.count)))
                             .font(.subheadline)
                             .foregroundStyle(InterpreterPalette.muted)
                     }

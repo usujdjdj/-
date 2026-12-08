@@ -87,7 +87,7 @@ struct WatchInterpreterView: View {
 
     private var glance: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(model.reachable ? "同传中" : "正在重连", systemImage: "waveform")
+            Label(interfaceText(model.reachable ? "同传中" : "正在重连"), systemImage: "waveform")
                 .font(.caption2.weight(.medium))
             if !redactionReasons.contains(.privacy), let caption = model.liveWatchCaption ?? model.lastFinalCaption {
                 Text(caption.translated.isEmpty ? caption.original : caption.translated)
@@ -115,7 +115,7 @@ struct WatchInterpreterView: View {
                 if model.starting || model.checkingPhoneConnection {
                     ProgressView().accessibilityLabel("正在连接")
                 }
-                Text(model.microphonePermissionDenied && !model.starting ? "需要麦克风权限" : model.status)
+                Text(interfaceText(model.microphonePermissionDenied && !model.starting ? "需要麦克风权限" : model.status))
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(InterpreterPalette.ink)
                 if model.microphonePermissionDenied && !model.starting {
@@ -165,7 +165,7 @@ struct WatchInterpreterView: View {
         Button {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { controlsHidden = true }
         } label: {
-            Label(model.reachable ? model.status : "正在重连 iPhone", systemImage: "waveform")
+            Label(interfaceText(model.reachable ? model.status : "正在重连 iPhone"), systemImage: "waveform")
                 .font(.caption2.weight(.medium))
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
@@ -222,7 +222,7 @@ struct WatchInterpreterView: View {
 
     private func watchAction(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: icon)
+            Label(interfaceText(title), systemImage: icon)
                 .font(.caption.weight(.semibold))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, minHeight: 44)
@@ -279,7 +279,7 @@ struct WatchVoiceSettings: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(language.title)
-                                Text(model.watchVoiceName(language))
+                                Text(interfaceText(model.watchVoiceName(language)))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
@@ -334,16 +334,16 @@ private struct WatchLanguageVoiceSettings: View {
                 Button {
                     model.previewWatchVoice(language)
                 } label: {
-                    Label("试听" + language.title, systemImage: "play.fill")
+                    Label(interfaceFormat("试听%@", language.title), systemImage: "play.fill")
                 }
                 if let status = model.speechPreviewStatus {
-                    Text(status).font(.caption2).foregroundStyle(.secondary)
+                    Text(interfaceText(status)).font(.caption2).foregroundStyle(.secondary)
                 }
             }
             Section {
                 WatchVoiceChoice(title: "自动选择", selected: selected.isEmpty) { choose("") }
                 ForEach(voices, id: \.identifier) { voice in
-                    WatchVoiceChoice(title: voice.name + (voice.quality.rawValue > 1 ? " · 高音质" : ""),
+                    WatchVoiceChoice(title: voice.quality.rawValue > 1 ? interfaceFormat("%@ · 高音质", voice.name) : voice.name,
                                      selected: selected == voice.identifier) {
                         choose(voice.identifier)
                     }
@@ -401,7 +401,7 @@ private struct WatchVoiceChoice: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
-                Text(title)
+                Text(interfaceText(title))
                 Spacer(minLength: 1)
                 if selected {
                     Image(systemName: "checkmark")

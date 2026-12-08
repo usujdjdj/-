@@ -157,7 +157,7 @@ struct PhoneInterpreterView: View {
                          active: model.watchPlaybackEnabled)
             }
             .accessibilityLabel("手表播报")
-            .accessibilityValue(model.watchPlaybackEnabled ? "已开启" : "已关闭")
+            .accessibilityValue(interfaceText(model.watchPlaybackEnabled ? "已开启" : "已关闭"))
             .accessibilityIdentifier("watch-playback")
             .sensoryFeedback(.selection, trigger: model.watchPlaybackEnabled)
 
@@ -253,7 +253,7 @@ struct PhoneInterpreterView: View {
             Button {
                 Task { await model.prepare() }
             } label: {
-                Label(issue == .network || issue == .unavailable ? "重试准备" : "开始准备",
+                Label(interfaceText(issue == .network || issue == .unavailable ? "重试准备" : "开始准备"),
                       systemImage: "arrow.down")
                     .font(.subheadline.weight(.semibold))
                     .padding(.vertical, 2)
@@ -290,11 +290,11 @@ struct PhoneStateCard<Action: View>: View {
                 .background(InterpreterPalette.bluePaper, in: RoundedRectangle(cornerRadius: 16))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 7) {
-                Text(title)
+                Text(interfaceText(title))
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(InterpreterPalette.ink)
                     .accessibilityAddTraits(.isHeader)
-                Text(message)
+                Text(interfaceText(message))
                     .font(.subheadline)
                     .lineSpacing(4)
                     .foregroundStyle(InterpreterPalette.muted)
@@ -381,11 +381,11 @@ struct PhoneTranscriptRow: View {
     @ViewBuilder
     private var detail: some View {
         if !caption.final {
-            Text(caption.translated.isEmpty ? "正在生成译文" : "字幕更新中")
+            Text(interfaceText(caption.translated.isEmpty ? "正在生成译文" : "字幕更新中"))
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(InterpreterPalette.muted)
         } else if let engine = caption.engine {
-            Text(engine.attribution)
+            Text(interfaceText(engine.attribution))
                 .font(.caption2)
                 .foregroundStyle(InterpreterPalette.muted)
         }

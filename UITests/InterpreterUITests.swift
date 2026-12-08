@@ -7,7 +7,7 @@ final class InterpreterUITests: XCTestCase {
 
     @MainActor
     func testColdStartAndEmptyHistory() {
-        let app = XCUIApplication()
+        let app = application(in: "zh-Hans")
         app.launch()
 
         XCTAssertTrue(app.staticTexts["phone-title"].waitForExistence(timeout: 12))
@@ -24,7 +24,7 @@ final class InterpreterUITests: XCTestCase {
 
     @MainActor
     func testPlaybackPreferenceAndAdvancedSettings() {
-        let app = XCUIApplication()
+        let app = application(in: "zh-Hans")
         app.launch()
 
         let headerPlayback = app.buttons["watch-playback"]
@@ -55,7 +55,7 @@ final class InterpreterUITests: XCTestCase {
 
     @MainActor
     func testPrimaryActionsAtLargeTextSize() {
-        let app = XCUIApplication()
+        let app = application(in: "zh-Hans")
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
 
@@ -66,6 +66,37 @@ final class InterpreterUITests: XCTestCase {
         screenshot("iphone-accessibility-text")
         app.buttons["settings"].tap()
         XCTAssertTrue(app.switches["settings-playback"].waitForExistence(timeout: 6))
+    }
+
+    @MainActor
+    func testInterfaceUsesPreferredLanguage() {
+        let locales = [
+            (language: "en", title: "Interpreter", settings: "Settings", history: "History", playback: "Watch playback"),
+            (language: "vi", title: "Phiên dịch", settings: "Cài đặt", history: "Lịch sử", playback: "Đọc bản dịch trên đồng hồ"),
+            (language: "ko", title: "통역", settings: "설정", history: "기록", playback: "Apple Watch 음성 재생"),
+            (language: "ru", title: "Переводчик", settings: "Настройки", history: "История", playback: "Озвучивание на часах"),
+        ]
+
+        for locale in locales {
+            let app = application(in: locale.language)
+            app.launch()
+            let heading = app.staticTexts["phone-title"]
+            XCTAssertTrue(heading.waitForExistence(timeout: 12), locale.language)
+            XCTAssertEqual(heading.label, locale.title)
+            XCTAssertEqual(app.buttons["history"].label, locale.history)
+            XCTAssertEqual(app.buttons["watch-playback"].label, locale.playback)
+            app.buttons["settings"].tap()
+            XCTAssertTrue(app.navigationBars[locale.settings].waitForExistence(timeout: 6), locale.language)
+            screenshot("iphone-language-\(locale.language)")
+            app.terminate()
+        }
+    }
+
+    @MainActor
+    private func application(in language: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(\(language))"]
+        return app
     }
 
     @MainActor
