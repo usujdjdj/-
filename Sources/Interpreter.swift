@@ -18,22 +18,20 @@ enum WatchCaptionTheme: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .navy: return "深蓝底白字"
-        case .charcoal: return "黑底白字"
-        case .paper: return "米白底黑字"
+        case .navy: return "深海蓝"
+        case .charcoal: return "石墨黑"
+        case .paper: return "纯黑高对比"
         }
     }
 
     var card: Color {
         switch self {
-        case .navy: return Color(red: 0.06, green: 0.14, blue: 0.24)
-        case .charcoal: return Color(white: 0.10)
-        case .paper: return Color(red: 0.96, green: 0.94, blue: 0.88)
+        case .navy: return AquaParley.deep
+        case .charcoal: return AquaParley.rgb(0x121A21)
+        case .paper: return .black
         }
     }
 
-    var mainText: Color { self == .paper ? Color(white: 0.10) : .white }
-    var sourceText: Color { self == .paper ? Color(white: 0.31) : Color(white: 0.80) }
 }
 
 struct Caption: Identifiable, Codable, Hashable, Sendable {

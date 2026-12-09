@@ -9,99 +9,59 @@ struct WatchInterpreterView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var controlsHidden = false
     @State private var voiceSettingsPresented = false
-    @State private var following = true
-
-    var body: some View {
-        Group {
-            if luminanceReduced && model.running {
-                glance
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 8) {
-                            if !model.running { standby }
-                            if model.running && model.captions.isEmpty {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Label("正在听", systemImage: "waveform")
-                                        .font(.headline)
-                                        .foregroundStyle(InterpreterPalette.watchBlue)
-                                    Text("请说中文或越南语。")
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .padding(.vertical, 8)
-                            }
-                            ForEach(model.captions) { caption in
-                                WatchTranscriptRow(caption: caption, theme: model.watchCaptionTheme,
-                                                   latest: caption.id == model.captions.last?.id)
-                                    .id(caption.id)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 8)
-                    }
-                    .accessibilityIdentifier("watch-transcript")
-                    .contentShape(Rectangle())
-                    .simultaneousGesture(TapGesture().onEnded {
-                        if model.running && controlsHidden { revealControls() }
-                    })
-                    .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { gesture in
-                        if model.running && !model.captions.isEmpty &&
-                            gesture.translation.height > 12 &&
-                            gesture.translation.height > abs(gesture.translation.width) {
-                            following = false
-                        }
-                    })
-                    .accessibilityAction(named: Text("显示同传控件")) { revealControls() }
-                    .safeAreaInset(edge: .top, spacing: 1) {
-                        if model.running && !controlsHidden { runningHeader }
-                    }
-                    .safeAreaInset(edge: .bottom, spacing: 1) {
-                        if model.running {
-                            runningDock {
-                                following = true
-                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-                                    if let id = model.captions.last?.id { proxy.scrollTo(id, anchor: .top) }
-                                }
-                            }
-                        } else {
-                            standbyDock
-                        }
-                    }
-                    .task(id: model.captions.last?.id) {
-                        // Keep the start of the same sentence still as its
-                        // original and translation are revised in place.
-                        guard model.running, following, let id = model.captions.last?.id else { return }
-                        do { try await Task.sleep(for: .milliseconds(30)) } catch { return }
-                        guard following, model.captions.last?.id == id else { return }
-                        proxy.scrollTo(id, anchor: .top)
-                    }
-                }
-            }
-        }
-        .onChange(of: model.running, initial: true) { _, running in
-            controlsHidden = running
-            following = true
-        }
-        .sheet(isPresented: $voiceSettingsPresented) { WatchVoiceSettings(model: model) }
+    private var currentCaption: Caption? {
+        model.lastFinalCaption
     }
 
-    private var glance: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(interfaceText(model.reachable ? "同传中" : "正在重连"), systemImage: "waveform")
-                .font(.caption2.weight(.medium))
-            if !redactionReasons.contains(.privacy), let caption = model.liveWatchCaption ?? model.lastFinalCaption {
-                Text(caption.translated.isEmpty ? caption.original : caption.translated)
-                    .font(.headline.weight(.semibold))
-                    .lineSpacing(3)
-                    .lineLimit(5)
-                    .privacySensitive()
-            } else {
-                Text("抬腕查看字幕").font(.footnote)
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !model.running {
+                        standby
+                    } else if let caption = currentCaption, !redactionReasons.contains(.privacy) {
+                        WatchCaptionPair(caption: caption, theme: model.watchCaptionTheme)
+                            .id(caption.id)
+                    } else {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Label("正在听", systemImage: "waveform")
+                                .font(.headline)
+                                .foregroundStyle(AquaParley.cyan)
+                            Text("请说中文或越南语。")
+                                .font(.footnote)
+                                .foregroundStyle(AquaParley.subdued)
+                        }
+                        .padding(.vertical, 8)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 6)
+            }
+            .accessibilityIdentifier("watch-transcript")
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded {
+                if model.running && controlsHidden { revealControls() }
+            })
+            .accessibilityAction(named: Text("显示同传控件")) { revealControls() }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if model.running && !controlsHidden { runningHeader }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if model.running { runningDock } else { standbyDock }
+            }
+            .task(id: currentCaption?.id) {
+                guard model.running, let id = currentCaption?.id else { return }
+                do { try await Task.sleep(for: .milliseconds(30)) } catch { return }
+                guard currentCaption?.id == id else { return }
+                proxy.scrollTo(id, anchor: .top)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .padding(.horizontal, 7)
+        .background(AquaParley.black.ignoresSafeArea())
+        .tint(AquaParley.cyan)
+        .onChange(of: model.running, initial: true) { _, running in
+            controlsHidden = running
+        }
+        .sheet(isPresented: $voiceSettingsPresented) { WatchVoiceSettings(model: model) }
     }
 
     private var standby: some View {
@@ -118,24 +78,24 @@ struct WatchInterpreterView: View {
                 }
                 Text(interfaceText(model.microphonePermissionDenied && !model.starting ? "需要麦克风权限" : model.status))
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(InterpreterPalette.ink)
+                    .foregroundStyle(.white)
                 if model.microphonePermissionDenied && !model.starting {
                     Text("在手表的「设置 → 隐私与安全性 → 麦克风」中允许访问。")
-                        .font(.caption2).foregroundStyle(InterpreterPalette.muted)
+                        .font(.caption2).foregroundStyle(AquaParley.subdued)
                 } else if !model.reachable && !model.starting {
                     Text("请让 iPhone 靠近手表，并打开手机端。")
-                        .font(.caption2).foregroundStyle(InterpreterPalette.muted)
+                        .font(.caption2).foregroundStyle(AquaParley.subdued)
                 } else if model.phoneModelsReady == false && !model.starting {
                     Text(phoneModelNotice)
-                        .font(.caption2).foregroundStyle(InterpreterPalette.muted)
+                        .font(.caption2).foregroundStyle(AquaParley.subdued)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(8)
-        .foregroundStyle(InterpreterPalette.ink)
-        .background(InterpreterPalette.paper, in: RoundedRectangle(cornerRadius: 8))
-        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(InterpreterPalette.outline, lineWidth: 1 / max(1, displayScale)).allowsHitTesting(false) }
+        .foregroundStyle(.white)
+        .background(AquaParley.deep, in: RoundedRectangle(cornerRadius: 8))
+        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(AquaParley.line, lineWidth: 1 / max(1, displayScale)).allowsHitTesting(false) }
     }
 
     private var standbyDock: some View {
@@ -150,7 +110,7 @@ struct WatchInterpreterView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(InterpreterPalette.watchBlue)
+            .foregroundStyle(AquaParley.cyan)
             .disabled(model.starting)
             .accessibilityLabel("手表设置")
             .accessibilityIdentifier("watch-voice-settings")
@@ -184,23 +144,13 @@ struct WatchInterpreterView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(InterpreterPalette.watchBlue)
+        .foregroundStyle(AquaParley.cyan)
         .accessibilityHint("隐藏会话状态")
     }
 
-    private func runningDock(jump: @escaping () -> Void) -> some View {
+    private var runningDock: some View {
         HStack(spacing: 3) {
-            if !following {
-                Button(action: jump) {
-                    Image(systemName: "arrow.down")
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("回到最新字幕")
-            }
-
-            Button(role: .destructive) {
+            Button {
                 Task { await model.toggle() }
             } label: {
                 ViewThatFits(in: .horizontal) {
@@ -208,20 +158,22 @@ struct WatchInterpreterView: View {
                     Image(systemName: "stop.fill")
                 }
                 .font(.caption.weight(.semibold))
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: 40)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.bordered)
+            .foregroundStyle(AquaParley.cyan)
             .accessibilityLabel("结束同传")
             .accessibilityIdentifier("watch-stop")
 
             if controlsHidden {
                 Button(action: revealControls) {
                     Image(systemName: "ellipsis.circle")
-                        .frame(minWidth: 44, minHeight: 44)
+                        .frame(minWidth: 44, minHeight: 40)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .foregroundStyle(AquaParley.cyan)
                 .accessibilityLabel("显示同传控件")
                 .accessibilityIdentifier("watch-reveal")
             }
@@ -240,42 +192,38 @@ struct WatchInterpreterView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .padding(.horizontal, 8)
-                .foregroundStyle(.white)
-                .background(InterpreterPalette.brand, in: RoundedRectangle(cornerRadius: 8))
+                .foregroundStyle(AquaParley.black)
+                .background(AquaParley.cyan, in: RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
     }
 }
 
-private struct WatchTranscriptRow: View {
+private struct WatchCaptionPair: View {
     let caption: Caption
     let theme: WatchCaptionTheme
-    let latest: Bool
+    @ScaledMetric(relativeTo: .title3) private var translationSize: CGFloat = 25
+    @ScaledMetric(relativeTo: .headline) private var sourceSize: CGFloat = 22
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            if caption.translated.isEmpty {
-                Text("正在生成译文").font(.caption2.weight(.medium)).foregroundStyle(sourceColor)
-            }
-            Text(caption.translated.isEmpty ? caption.original : caption.translated)
-                .font(latest ? .title3.weight(.semibold) : .footnote.weight(.semibold))
-                .foregroundStyle(latest ? theme.mainText : Color.primary)
-                .lineSpacing(3)
-            if !caption.translated.isEmpty {
-                Text(caption.original)
-                    .font(.caption2)
-                    .foregroundStyle(sourceColor)
-                    .lineSpacing(2)
-            }
+        VStack(alignment: .leading, spacing: 9) {
+            Text(caption.translated)
+                .font(.system(size: translationSize, weight: .bold))
+                .foregroundStyle(.white)
+                .fixedSize(horizontal: false, vertical: true)
+            Rectangle().fill(AquaParley.cyan.opacity(0.38)).frame(height: 1)
+                .accessibilityHidden(true)
+            Text(caption.original)
+                .font(.system(size: sourceSize, weight: .bold))
+                .foregroundStyle(AquaParley.subdued)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(9)
-        .background(latest ? theme.card : Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+        .background(theme.card, in: RoundedRectangle(cornerRadius: 13))
         .accessibilityElement(children: .combine)
         .privacySensitive()
     }
-
-    private var sourceColor: Color { latest ? theme.sourceText : .secondary }
 }
 
 struct WatchVoiceSettings: View {

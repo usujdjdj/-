@@ -43,7 +43,7 @@ struct PhoneInterpreterSettings: View {
                                     .overlay {
                                         Text("字")
                                             .font(.caption.weight(.semibold))
-                                            .foregroundStyle(theme.mainText)
+                                            .foregroundStyle(.white)
                                     }
                                     .overlay {
                                         RoundedRectangle(cornerRadius: 8)
