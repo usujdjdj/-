@@ -14,15 +14,20 @@ struct PhoneInterpreterView: View {
     @State private var settingsPresented = false
     @State private var following = true
 
+    private var completedCaptions: [Caption] {
+        model.captions.filter { $0.final && !$0.translated.isEmpty }
+    }
+
     var body: some View {
+        let captions = completedCaptions
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: 12) {
                         if typeSize.isAccessibilitySize {
                             statuses.padding(.bottom, 16)
                         }
-                        if model.captions.isEmpty {
+                        if captions.isEmpty {
                             entryState
                         } else {
                             if !model.running && model.status != "已停止" {
@@ -31,10 +36,10 @@ struct PhoneInterpreterView: View {
                                                       background: InterpreterPalette.warningPaper)
                                     .padding(.bottom, 16)
                             }
-                            ForEach(model.captions) { caption in
-                                if caption.id != model.captions.first?.id { Divider() }
-                                PhoneTranscriptRow(caption: caption, emphasized: caption.id == model.captions.last?.id,
-                                                   usesFlatLayout: true)
+                            ForEach(captions) { caption in
+                                AquaPhoneCaptionRow(caption: caption, typography: typography.book.displayTypography,
+                                                    preset: typography.book.displayPreset,
+                                                    current: caption.id == captions.last?.id)
                                     .id(caption.id)
                             }
                         }
@@ -50,13 +55,13 @@ struct PhoneInterpreterView: View {
                 }
                 .accessibilityIdentifier("transcript-scroll")
                 .simultaneousGesture(DragGesture(minimumDistance: 14).onChanged { gesture in
-                    if !model.captions.isEmpty && gesture.translation.height > 14 &&
+                    if !captions.isEmpty && gesture.translation.height > 14 &&
                         gesture.translation.height > abs(gesture.translation.width) {
                         following = false
                     }
                 })
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if !following && !model.captions.isEmpty {
+                    if !following && !captions.isEmpty {
                         Button {
                             following = true
                             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
@@ -69,8 +74,8 @@ struct PhoneInterpreterView: View {
                                 .frame(minHeight: 44)
                         }
                         .buttonStyle(.plain)
-                        .foregroundStyle(InterpreterPalette.onBrand)
-                        .background(InterpreterPalette.brand, in: Capsule())
+                        .foregroundStyle(AquaParley.deep)
+                        .background(AquaParley.cyan, in: Capsule())
                         .padding(8)
                         .frame(maxWidth: .infinity)
                     }
@@ -78,22 +83,22 @@ struct PhoneInterpreterView: View {
                 .onChange(of: model.running) { _, running in
                     if running { following = true }
                 }
-                .onChange(of: model.captions.first?.id) { _, id in
+                .onChange(of: captions.first?.id) { _, id in
                     if id == nil { following = true }
                 }
-                .task(id: model.captions.last) {
-                    guard following, model.captions.last != nil else { return }
-                    // One layout pass lets a growing caption keep its bottom in view.
+                .task(id: captions.last?.id) {
+                    guard following, !captions.isEmpty else { return }
                     do { try await Task.sleep(for: .milliseconds(35)) } catch { return }
                     guard following else { return }
                     proxy.scrollTo("latest-caption", anchor: .bottom)
                 }
             }
-            .background(InterpreterPalette.paper.ignoresSafeArea())
+            .background((typography.book.displayPreset == .night ? AquaParley.deep : AquaParley.ocean).ignoresSafeArea())
             .safeAreaInset(edge: .top, spacing: 0) { header }
             .toolbar(.hidden, for: .navigationBar)
         }
-        .tint(InterpreterPalette.brand)
+        .tint(AquaParley.cyan)
+        .preferredColorScheme(.dark)
         .sheet(isPresented: $settingsPresented) {
             PhoneInterpreterSettings(model: model)
                 .presentationDragIndicator(.visible)
@@ -115,7 +120,7 @@ struct PhoneInterpreterView: View {
         .padding(.top, 8)
         .padding(.bottom, 16)
         .frame(maxWidth: .infinity)
-        .background(InterpreterPalette.surface)
+        .background(AquaParley.ocean)
     }
 
     private var statuses: some View {
@@ -141,11 +146,11 @@ struct PhoneInterpreterView: View {
                 .accessibilityIdentifier("phone-title")
             Text("目前仅支持中文 ↔ 越南语")
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AquaParley.subdued)
                 .multilineTextAlignment(.center)
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity)
-                .background(.background, in: RoundedRectangle(cornerRadius: 8))
+                .background(AquaParley.surface, in: RoundedRectangle(cornerRadius: 12))
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -185,7 +190,7 @@ struct PhoneInterpreterView: View {
     private func toolIcon(_ symbol: String, active: Bool = false) -> some View {
         Image(systemName: symbol)
             .font(.system(size: 17, weight: .medium))
-            .foregroundStyle(active ? Color.accentColor : Color.primary)
+            .foregroundStyle(active ? AquaParley.cyan : .white)
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
     }
@@ -194,17 +199,17 @@ struct PhoneInterpreterView: View {
         InterpreterStatusPill(
             title: model.reachable ? "手表已连接" : model.running ? "正在重连手表" : "手表未连接",
             icon: "applewatch",
-            foreground: model.reachable ? InterpreterPalette.positive : InterpreterPalette.muted,
-            background: model.reachable ? InterpreterPalette.positivePaper : InterpreterPalette.paper
+            foreground: model.reachable ? AquaParley.cyan : AquaParley.subdued,
+            background: AquaParley.surface
         )
     }
 
     private var sessionStatus: some View {
         InterpreterStatusPill(
-            title: model.running ? "同传中" : model.ready ? "离线就绪" : model.preparing ? "正在准备" : "待准备",
-            icon: model.running ? "waveform" : model.ready ? "checkmark" : "arrow.down.circle",
-            foreground: model.running || model.ready ? InterpreterPalette.brand : InterpreterPalette.muted,
-            background: model.running || model.ready ? InterpreterPalette.bluePaper : InterpreterPalette.paper
+            title: model.running ? "正在听" : model.ready ? "离线就绪" : model.preparing ? "正在准备" : "待准备",
+            icon: model.running ? "circle.fill" : model.ready ? "checkmark" : "arrow.down.circle",
+            foreground: model.running || model.ready ? AquaParley.cyan : AquaParley.subdued,
+            background: AquaParley.surface
         )
     }
 
@@ -326,43 +331,101 @@ extension PhoneStateCard where Action == EmptyView {
     }
 }
 
+struct AquaPhoneCaptionRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let caption: Caption
+    let typography: TranscriptTypography
+    let preset: TranscriptPreset
+    var current = true
+    var selectable = true
+
+    private var stacked: Bool {
+        typeSize > .xxLarge ||
+            AquaCaptionLayout.shouldStack(original: caption.original, translated: caption.translated, fontSize: typography.fontSize)
+    }
+
+    var body: some View {
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: typography.paragraphSpacing))
+                             : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+        VStack(alignment: .leading, spacing: 8) {
+            Text(caption.directionTitle)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(current ? AquaParley.cyan : AquaParley.subdued)
+            layout {
+                bubble(caption.original, translation: false)
+                bubble(caption.translated, translation: true)
+            }
+            .accessibilityIdentifier(stacked ? "aqua-caption-stacked" : "aqua-caption-paired")
+            if let engine = caption.engine {
+                Text(interfaceText(engine.attribution))
+                    .font(.caption2)
+                    .foregroundStyle(AquaParley.subdued)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(current ? AquaParley.surface : AquaParley.deep, in: RoundedRectangle(cornerRadius: 20))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20)
+                .strokeBorder(current ? AquaParley.cyan.opacity(0.55) : AquaParley.line.opacity(0.4))
+                .allowsHitTesting(false)
+        }
+        .contextMenu {
+            if selectable {
+                ShareLink(item: caption.shareText) { Label("分享这句", systemImage: "square.and.arrow.up") }
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func bubble(_ text: String, translation: Bool) -> some View {
+        TranscriptParagraph(text: text, typography: typography,
+                            color: current ? .white : UIColor(white: 0.86, alpha: 1),
+                            weight: .bold, selectable: selectable)
+            .padding(.horizontal, CGFloat(typography.margin))
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(bubbleColor(translation), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func bubbleColor(_ translation: Bool) -> Color {
+        guard current else { return AquaParley.ocean }
+        if !translation { return AquaParley.bubble }
+        return preset == .night ? AquaParley.black : AquaParley.active
+    }
+}
+
 struct PhoneTranscriptRow: View {
     @EnvironmentObject private var typography: TranscriptTypographyStore
     @Environment(\.displayScale) private var displayScale
     let caption: Caption
-    var emphasized = false
-    var usesFlatLayout = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: CGFloat(typography.book.current.paragraphSpacing)) {
+        let format = typography.book.displayTypography
+        VStack(alignment: .leading, spacing: CGFloat(format.paragraphSpacing)) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { direction; detail }
                 VStack(alignment: .leading, spacing: 5) { direction; detail }
             }
             if !caption.translated.isEmpty {
-                TranscriptParagraph(text: caption.translated, typography: typography.book.current,
-                                    sizeScale: emphasized ? 1.18 : 1, weight: .semibold)
-                TranscriptParagraph(text: caption.original, typography: typography.book.current,
+                TranscriptParagraph(text: caption.translated, typography: format, weight: .semibold)
+                TranscriptParagraph(text: caption.original, typography: format,
                                     sizeScale: 0.88, color: .secondaryLabel)
             } else {
-                TranscriptParagraph(text: caption.original, typography: typography.book.current)
+                TranscriptParagraph(text: caption.original, typography: format)
             }
         }
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 16)
-        .padding(.horizontal, CGFloat(typography.book.current.margin))
+        .padding(.horizontal, CGFloat(format.margin))
         .background {
-            if usesFlatLayout {
-                Rectangle().fill(.background)
-            } else {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(InterpreterPalette.surface)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 8)
-                            .strokeBorder(InterpreterPalette.outline, lineWidth: 1 / max(1, displayScale))
-                    }
-            }
+            RoundedRectangle(cornerRadius: 8)
+                .fill(InterpreterPalette.surface)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(InterpreterPalette.outline, lineWidth: 1 / max(1, displayScale))
+                }
         }
         .contextMenu {
             if caption.final {
@@ -375,7 +438,7 @@ struct PhoneTranscriptRow: View {
     private var direction: some View {
         Text(caption.directionTitle)
             .font(.caption.weight(.semibold))
-            .foregroundStyle(emphasized ? InterpreterPalette.brand : InterpreterPalette.muted)
+            .foregroundStyle(InterpreterPalette.muted)
     }
 
     @ViewBuilder

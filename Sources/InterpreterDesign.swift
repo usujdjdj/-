@@ -37,6 +37,24 @@ enum InterpreterPalette {
     static let watchBlue = Color(red: 0.67, green: 0.78, blue: 1)
 }
 
+enum AquaParley {
+    static let ocean = rgb(0x071927)
+    static let deep = rgb(0x040D15)
+    static let surface = rgb(0x0D2638)
+    static let bubble = rgb(0x16384A)
+    static let active = rgb(0x1C4759)
+    static let cyan = rgb(0x72E6E0)
+    static let subdued = rgb(0xBECFDA)
+    static let line = rgb(0x30576A)
+    static let black = rgb(0x050B10)
+
+    static func rgb(_ value: UInt32) -> Color {
+        Color(red: Double((value >> 16) & 255) / 255,
+              green: Double((value >> 8) & 255) / 255,
+              blue: Double(value & 255) / 255)
+    }
+}
+
 struct InterpreterBrandMark: View {
     var size: CGFloat = 52
 
