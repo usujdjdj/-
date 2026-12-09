@@ -101,22 +101,29 @@ final class InterpreterUITests: XCTestCase {
     }
 
     @MainActor
-    func testTypographyTemplateReopensWithChangedFont() {
+    func testTypographyPresetsAndSavedTemplate() {
         let app = application(in: "zh-Hans")
         app.launch()
         openTypography(in: app)
         XCTAssertTrue(app.staticTexts["实时预览"].waitForExistence(timeout: 6))
-        let font = app.sliders["typography-font"]
-        if !font.isHittable { app.swipeUp() }
-        if !font.isHittable { app.swipeUp() }
-        XCTAssertTrue(font.isHittable)
-        font.adjust(toNormalizedSliderPosition: 0.85)
-        let fontValue = app.staticTexts["typography-value-font"].label
-        XCTAssertNotEqual(fontValue, "17")
+        XCTAssertEqual(app.sliders.count, 0)
+        let commute = app.buttons["typography-preset-commute"]
+        let night = app.buttons["typography-preset-night"]
+        XCTAssertTrue(commute.waitForExistence(timeout: 6))
+        commute.tap()
+        XCTAssertTrue(commute.isSelected)
+        screenshot("iphone-aqua-commute-preview")
+        night.tap()
+        XCTAssertTrue(night.isSelected)
+        screenshot("iphone-aqua-night-preview")
+
         let name = "Layout " + String(UUID().uuidString.prefix(6))
+        let save = app.buttons["typography-save"]
+        if !save.isHittable { app.swipeUp() }
+        XCTAssertTrue(save.isHittable)
+        save.tap()
         let field = app.textFields["typography-template-name"]
-        if !field.isHittable { app.swipeDown() }
-        if !field.isHittable { app.swipeDown() }
+        if !field.isHittable { app.swipeUp() }
         XCTAssertTrue(field.isHittable)
         field.tap()
         field.typeText(name + "\n")
@@ -124,13 +131,10 @@ final class InterpreterUITests: XCTestCase {
         app.terminate()
         app.launch()
         openTypography(in: app)
-        let picker = app.buttons["typography-template-picker"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 6))
-        XCTAssertTrue(picker.label.contains(name))
-        if !font.isHittable { app.swipeUp() }
-        if !font.isHittable { app.swipeUp() }
-        XCTAssertEqual(app.staticTexts["typography-value-font"].label, fontValue)
-        screenshot("iphone-layout-persisted")
+        let saved = app.buttons["typography-saved-\(name)"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 6))
+        XCTAssertTrue(saved.isSelected)
+        screenshot("iphone-aqua-saved-template")
     }
 
     @MainActor

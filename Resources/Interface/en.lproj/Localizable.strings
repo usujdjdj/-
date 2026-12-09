@@ -214,3 +214,6 @@
 "iPhone 正在准备离线模型" = "iPhone is preparing offline models";
 "存储空间不足，释放空间后重试。" = "Free up some storage and try again.";
 "离线模型未能准备，请在 iPhone 上点重试。" = "Offline models could not be prepared. Tap Retry on iPhone.";
+"通勤大字" = "Large Text";
+"夜间高对比" = "Night · High Contrast";
+"旧模板无法打开，原有数据会保留。" = "Your previous templates could not be opened. Their data is still saved.";

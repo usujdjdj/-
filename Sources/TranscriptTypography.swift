@@ -141,7 +141,10 @@ struct TranscriptTypographyBook: Codable, Equatable {
     }
 
     static func load(from store: UserDefaults) throws -> Self {
-        guard let data = store.data(forKey: key) else { return Self() }
+        guard let stored = store.object(forKey: key) else { return Self() }
+        guard let data = stored as? Data else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Expected template data"))
+        }
         var result = try JSONDecoder().decode(Self.self, from: data)
         result.current = result.current.bounded
         if let id = result.selectedID, !result.templates.contains(where: { $0.id == id }) {

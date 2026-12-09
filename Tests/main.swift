@@ -182,7 +182,7 @@ var reopened = try TranscriptTypographyBook.load(from: reopenedDefaults)
 expect(reopened.selectedID == firstLayout && reopened.current == large, "Restore all six layout settings and selected template")
 expect(reopened.templates.first?.name == "中文排版", "Trim the saved name")
 reopened.select(secondLayout)
-expect(reopened.current == .defaults, "Selecting a different template applies it")
+expect(reopened.current == TranscriptPreset.commute.typography, "Saving the default preserves the displayed preset")
 reopened.remove(secondLayout)
 try reopened.write(to: reopenedDefaults)
 let afterRemoval = try TranscriptTypographyBook.load(from: layoutDefaults)
@@ -192,5 +192,36 @@ do {
     fatalError("Duplicate preset names must be rejected")
 } catch TranscriptTypographyBook.NameIssue.duplicate { }
 expect(TranscriptTypography(lineHeight: 2).bounded.lineHeight == 1.7, "Protect the specified line-height range")
+let legacy = Data("""
+{"current":{"fontSize":22,"lineHeight":1.6,"paragraphSpacing":8,"alignment":"leading","margin":12,"tracking":0.5},
+"templates":[{"id":"1446383F-3E64-416D-946C-17ECE4D6ED67","name":"旧模板",
+"typography":{"fontSize":22,"lineHeight":1.6,"paragraphSpacing":8,"alignment":"leading","margin":12,"tracking":0.5}}],
+"selectedID":"1446383F-3E64-416D-946C-17ECE4D6ED67"}
+""".utf8)
+layoutDefaults.set(legacy, forKey: TranscriptTypographyBook.key)
+var updatedLayout = try TranscriptTypographyBook.load(from: layoutDefaults)
+expect(updatedLayout.displayTypography.fontSize == 22 && updatedLayout.displayTypography.tracking == 0.5,
+       "Read the selected build 30 template without changing its typography")
+updatedLayout.select(.night)
+try updatedLayout.write(to: layoutDefaults)
+let savedPreset = try TranscriptTypographyBook.load(from: layoutDefaults)
+expect(savedPreset.displayPreset == .night && savedPreset.displayTypography.lineHeight == 1.12,
+       "Persist the enlarged high-contrast preset without stretching its line height")
+expect(savedPreset.templates.first?.name == "旧模板" && savedPreset.templates.first?.typography.fontSize == 22,
+       "Switching presets keeps existing named templates")
+expect(!AquaCaptionLayout.shouldStack(original: "多少钱？", translated: "Bao nhiêu tiền?", fontSize: 28),
+       "Short bilingual captions use paired bubbles")
+expect(AquaCaptionLayout.shouldStack(original: "请问，从这里去火车站怎么走？走路需要多长时间？",
+                                    translated: "Đi đến ga như thế nào?", fontSize: 28),
+       "Both scripts can trigger a full-width layout")
+expect(AquaCaptionLayout.shouldStack(original: "你好", translated: "Xin chào. Hôm nay tôi cần đến sân bay.", fontSize: 28),
+       "A long Vietnamese translation also forces full-width bubbles")
+let broken = Data("invalid".utf8)
+layoutDefaults.set(broken, forKey: TranscriptTypographyBook.key)
+do {
+    _ = try TranscriptTypographyBook.load(from: layoutDefaults)
+    fatalError("A damaged template must report a read failure")
+} catch is DecodingError { }
+expect(layoutDefaults.data(forKey: TranscriptTypographyBook.key) == broken, "A failed read leaves stored data intact")
 layoutDefaults.removePersistentDomain(forName: domain)
 print("Typography persistence, selection, validation and deletion checks passed")
