@@ -20,6 +20,7 @@ struct PhoneInterpreterView: View {
 
     var body: some View {
         let captions = completedCaptions
+        let pending = model.running && model.captions.last?.final == false ? model.captions.last?.id : nil
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -27,7 +28,7 @@ struct PhoneInterpreterView: View {
                         if typeSize.isAccessibilitySize {
                             statuses.padding(.bottom, 16)
                         }
-                        if captions.isEmpty {
+                        if captions.isEmpty && pending == nil {
                             entryState
                         } else {
                             if !model.running && model.status != "已停止" {
@@ -39,9 +40,10 @@ struct PhoneInterpreterView: View {
                             ForEach(captions) { caption in
                                 AquaPhoneCaptionRow(caption: caption, typography: typography.book.displayTypography,
                                                     preset: typography.book.displayPreset,
-                                                    current: caption.id == captions.last?.id)
+                                                    current: pending == nil && caption.id == captions.last?.id)
                                     .id(caption.id)
                             }
+                            if let pending { pendingCaption.id(pending) }
                         }
                         Color.clear.frame(height: 1)
                             .accessibilityHidden(true)
@@ -86,8 +88,8 @@ struct PhoneInterpreterView: View {
                 .onChange(of: captions.first?.id) { _, id in
                     if id == nil { following = true }
                 }
-                .task(id: captions.last?.id) {
-                    guard following, !captions.isEmpty else { return }
+                .task(id: [captions.last?.id, pending]) {
+                    guard following, !captions.isEmpty || pending != nil else { return }
                     do { try await Task.sleep(for: .milliseconds(35)) } catch { return }
                     guard following else { return }
                     proxy.scrollTo("latest-caption", anchor: .bottom)
@@ -104,6 +106,16 @@ struct PhoneInterpreterView: View {
                 .presentationDragIndicator(.visible)
         }
         .environmentObject(typography)
+    }
+
+    private var pendingCaption: some View {
+        Label("正在生成译文", systemImage: "ellipsis.bubble")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(AquaParley.cyan)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(AquaParley.surface, in: RoundedRectangle(cornerRadius: 20))
+            .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(AquaParley.cyan.opacity(0.55)) }
     }
 
     private var header: some View {
@@ -216,7 +228,7 @@ struct PhoneInterpreterView: View {
     @ViewBuilder
     private var entryState: some View {
         if model.preparing {
-            PhoneStateCard(icon: "arrow.down.circle", title: "正在准备离线模型", message: model.status) {
+            PhoneStateCard(icon: "arrow.down.circle", title: "正在准备离线模型", message: model.status, aqua: true) {
                 VStack(alignment: .leading, spacing: 12) {
                     if let progress = model.modelProgress {
                         ProgressView(value: progress) {
@@ -249,13 +261,13 @@ struct PhoneInterpreterView: View {
         } else if !model.ready {
             preparationState
         } else if model.running {
-            PhoneStateCard(icon: "waveform", title: "正在听", message: "对着手表说中文或越南语。字幕会显示在这里。")
+            PhoneStateCard(icon: "waveform", title: "正在听", message: "对着手表说中文或越南语。字幕会显示在这里。", aqua: true)
         } else if !model.reachable {
             PhoneStateCard(icon: "applewatch", title: "连接你的 Apple Watch",
-                           message: "请将手表靠近 iPhone，并在配对的手表上打开「UniVoice」。")
+                           message: "请将手表靠近 iPhone，并在配对的手表上打开「UniVoice」。", aqua: true)
         } else {
             PhoneStateCard(icon: "mic", title: "在手表上开始同传",
-                           message: "在手表点「开始同传」。说话时保持这个页面打开，就能在这里看双语字幕。") {
+                           message: "在手表点「开始同传」。说话时保持这个页面打开，就能在这里看双语字幕。", aqua: true) {
                 if model.appleSpeechNeedsPermission {
                     Button("启用苹果离线语音识别") { Task { await model.enableAppleSpeech() } }
                         .buttonStyle(.bordered)
@@ -272,7 +284,7 @@ struct PhoneInterpreterView: View {
         let message = issue == .network ? "检查 iPhone 的 Wi‑Fi 连接，再继续下载。" :
             issue != nil ? model.status : "用 Wi‑Fi 下载语音和中越翻译模型。准备完成后可离线使用。"
         return PhoneStateCard(icon: issue == .network ? "wifi.slash" : "arrow.down.circle",
-                              title: title, message: message) {
+                              title: title, message: message, aqua: true) {
             Button {
                 Task { await model.prepare() }
             } label: {
@@ -293,15 +305,16 @@ struct PhoneStateCard<Action: View>: View {
     let icon: String
     let title: String
     let message: String
+    var aqua = false
     @ViewBuilder var action: () -> Action
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Image(systemName: icon)
                 .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(InterpreterPalette.brand)
+                .foregroundStyle(aqua ? AquaParley.cyan : InterpreterPalette.brand)
                 .frame(width: 48, height: 48)
-                .background(InterpreterPalette.bluePaper, in: RoundedRectangle(cornerRadius: 8))
+                .background(aqua ? AquaParley.bubble : InterpreterPalette.bluePaper, in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 8) {
                 Text(interfaceText(title))
@@ -311,23 +324,24 @@ struct PhoneStateCard<Action: View>: View {
                 Text(interfaceText(message))
                     .font(.subheadline)
                     .lineSpacing(4)
-                    .foregroundStyle(InterpreterPalette.muted)
+                    .foregroundStyle(aqua ? AquaParley.subdued : InterpreterPalette.muted)
             }
             action()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .background(InterpreterPalette.surface, in: RoundedRectangle(cornerRadius: 8))
+        .background(aqua ? AquaParley.surface : InterpreterPalette.surface, in: RoundedRectangle(cornerRadius: aqua ? 16 : 8))
         .overlay {
-            RoundedRectangle(cornerRadius: 8).strokeBorder(InterpreterPalette.outline, lineWidth: 1 / max(1, displayScale))
+            RoundedRectangle(cornerRadius: aqua ? 16 : 8)
+                .strokeBorder(aqua ? AquaParley.line : InterpreterPalette.outline, lineWidth: 1 / max(1, displayScale))
                 .allowsHitTesting(false)
         }
     }
 }
 
 extension PhoneStateCard where Action == EmptyView {
-    init(icon: String, title: String, message: String) {
-        self.init(icon: icon, title: title, message: message) { EmptyView() }
+    init(icon: String, title: String, message: String, aqua: Bool = false) {
+        self.init(icon: icon, title: title, message: message, aqua: aqua) { EmptyView() }
     }
 }
 
@@ -345,7 +359,7 @@ struct AquaPhoneCaptionRow: View {
     }
 
     var body: some View {
-        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: typography.paragraphSpacing))
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: CGFloat(typography.paragraphSpacing)))
                              : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
         VStack(alignment: .leading, spacing: 8) {
             Text(caption.directionTitle)
