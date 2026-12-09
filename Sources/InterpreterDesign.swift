@@ -47,6 +47,9 @@ enum AquaParley {
     static let subdued = rgb(0xBECFDA)
     static let line = rgb(0x30576A)
     static let black = rgb(0x050B10)
+    static let alwaysOnText = rgb(0xDBE5E9)
+    static let alwaysOnSecondary = rgb(0xADC0C9)
+    static let alwaysOnAccent = rgb(0x5B9E9C)
 
     static func rgb(_ value: UInt32) -> Color {
         Color(red: Double((value >> 16) & 255) / 255,

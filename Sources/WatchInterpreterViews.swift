@@ -20,8 +20,12 @@ struct WatchInterpreterView: View {
                     if !model.running {
                         standby
                     } else if let caption = currentCaption, !redactionReasons.contains(.privacy) {
-                        WatchCaptionPair(caption: caption, theme: model.watchCaptionTheme)
+                        WatchCaptionPair(caption: caption, theme: model.watchCaptionTheme, dimmed: luminanceReduced)
                             .id(caption.id)
+                    } else if luminanceReduced {
+                        Text("抬腕查看字幕")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(AquaParley.alwaysOnSecondary)
                     } else {
                         VStack(alignment: .leading, spacing: 5) {
                             Label("正在听", systemImage: "waveform")
@@ -40,23 +44,34 @@ struct WatchInterpreterView: View {
             .accessibilityIdentifier("watch-transcript")
             .contentShape(Rectangle())
             .simultaneousGesture(TapGesture().onEnded {
-                if model.running && controlsHidden { revealControls() }
+                if model.running && controlsHidden && !luminanceReduced { revealControls() }
             })
             .accessibilityAction(named: Text("显示同传控件")) { revealControls() }
             .safeAreaInset(edge: .top, spacing: 0) {
-                if model.running && !controlsHidden { runningHeader }
+                if model.running && !controlsHidden {
+                    runningHeader
+                        .opacity(luminanceReduced ? 0 : 1)
+                        .accessibilityHidden(luminanceReduced)
+                        .allowsHitTesting(!luminanceReduced)
+                }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if model.running { runningDock } else { standbyDock }
+                if model.running {
+                    runningDock
+                        .opacity(luminanceReduced ? 0 : 1)
+                        .accessibilityHidden(luminanceReduced)
+                        .allowsHitTesting(!luminanceReduced)
+                } else { standbyDock }
             }
             .task(id: currentCaption?.id) {
+                // Wrist transitions keep this scroll view and caption ID alive.
                 guard model.running, let id = currentCaption?.id else { return }
                 do { try await Task.sleep(for: .milliseconds(30)) } catch { return }
                 guard currentCaption?.id == id else { return }
                 proxy.scrollTo(id, anchor: .top)
             }
         }
-        .background(AquaParley.black.ignoresSafeArea())
+        .background((luminanceReduced && model.running ? Color.black : AquaParley.black).ignoresSafeArea())
         .tint(AquaParley.cyan)
         .onChange(of: model.running, initial: true) { _, running in
             controlsHidden = running
@@ -181,7 +196,7 @@ struct WatchInterpreterView: View {
     }
 
     private func revealControls() {
-        guard model.running else { return }
+        guard model.running, !luminanceReduced else { return }
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { controlsHidden = false }
     }
 
@@ -202,6 +217,7 @@ struct WatchInterpreterView: View {
 private struct WatchCaptionPair: View {
     let caption: Caption
     let theme: WatchCaptionTheme
+    let dimmed: Bool
     @ScaledMetric(relativeTo: .title3) private var translationSize: CGFloat = 25
     @ScaledMetric(relativeTo: .headline) private var sourceSize: CGFloat = 22
 
@@ -209,18 +225,18 @@ private struct WatchCaptionPair: View {
         VStack(alignment: .leading, spacing: 9) {
             Text(caption.translated)
                 .font(.system(size: translationSize, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(dimmed ? AquaParley.alwaysOnText : .white)
                 .fixedSize(horizontal: false, vertical: true)
-            Rectangle().fill(AquaParley.cyan.opacity(0.38)).frame(height: 1)
+            Rectangle().fill(dimmed ? AquaParley.alwaysOnAccent : AquaParley.cyan.opacity(0.38)).frame(height: 1)
                 .accessibilityHidden(true)
             Text(caption.original)
                 .font(.system(size: sourceSize, weight: .bold))
-                .foregroundStyle(AquaParley.subdued)
+                .foregroundStyle(dimmed ? AquaParley.alwaysOnSecondary : AquaParley.subdued)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(9)
-        .background(theme.card, in: RoundedRectangle(cornerRadius: 13))
+        .background(dimmed ? Color.black : theme.card, in: RoundedRectangle(cornerRadius: 13))
         .accessibilityElement(children: .combine)
         .privacySensitive()
     }

@@ -57,9 +57,9 @@ for bundle in "$phone" "$watch" "$shortcut"; do
   test -s "$bundle/_CodeSignature/CodeResources"
   test -s "$bundle/embedded.mobileprovision"
   codesign --verify --strict "$bundle"
-  test "$(plutil -extract CFBundleVersion raw "$bundle/Info.plist")" = 30
+  test "$(plutil -extract CFBundleVersion raw "$bundle/Info.plist")" = 31
 done
 
 mkdir -p build
-cp "${ipas[0]}" build/UniVoice-1.0.0-30-signed.ipa
-echo "Verified signed IPA: build/UniVoice-1.0.0-30-signed.ipa"
+cp "${ipas[0]}" build/UniVoice-1.0.0-31-signed.ipa
+echo "Verified signed IPA: build/UniVoice-1.0.0-31-signed.ipa"
