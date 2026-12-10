@@ -129,6 +129,15 @@ const server = http.createServer((req, res) => {
           note: String(d.note || '').slice(0, 200),
         };
         const list = readOrders();
+        const idem = String(d.idem || '').slice(0, 64);
+        if (idem) {
+          const dup = list.find(o => o.idem === idem);
+          if (dup) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ ok: true, orderNo: dup.orderNo, duplicate: true }));
+          }
+          order.idem = idem;
+        }
         list.push(order);
         saveOrders(list);
         notifyTelegram(order);
