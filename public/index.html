@@ -86,6 +86,8 @@
   .add-btn{background:linear-gradient(90deg,#ff7a00,var(--orange));color:#fff;border:0;padding:10px 0;font-size:14.5px}
   .tab.on{background:var(--coffee);color:var(--gold2);border-color:var(--coffee)}
   html,body{overflow-x:hidden}
+  body{padding-bottom:92px}
+  .cart-fab{padding:10px 16px;font-size:14px}
   .copy-fallback{display:none;width:100%;margin-top:10px;border:1px dashed var(--gold);border-radius:10px;padding:10px;font-size:14px;background:#fff8ec;color:#5d4c3c}
   body{padding-bottom:76px}
   @media(min-width:900px){body{padding-bottom:0}}
@@ -386,8 +388,8 @@ function renderFeatured(){
         <div class="spec">规格：${p.spec}｜越南超市价 ${fmtVnd(p.price)}</div>
         <div class="price">¥${(p.price / RATE).toFixed(1)} <small>商品价（折算参考）</small></div>
         <div class="fee">不含跑腿费和快递费</div>
-        <button class="copy-btn" onclick="addFeaturedToCart(${k}, this)">加入购物车</button>
-        <button class="copy-btn" onclick="copyInquiry(${k}, this)">复制询价</button>
+        <button class="add-btn" onclick="addFeaturedToCart(${k}, this)">加入购物车</button>
+        <button class="ask-btn" onclick="copyInquiry(${k}, this)">复制询价</button>
         <textarea class="copy-fallback" id="fb-${k}" readonly rows="2"></textarea>
       </div>
     </div>`).join('');
