@@ -152,6 +152,11 @@ const server = http.createServer((req, res) => {
     return res.end(JSON.stringify({ ok: true, orders: readOrders() }));
   }
 
+  if (urlPath === '/api/health') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok: true, wxPush: !!WX_SPT, dir: __dirname }));
+  }
+
   if (urlPath === '/admin') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(ADMIN_HTML);
