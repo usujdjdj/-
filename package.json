@@ -1,0 +1,1 @@
+{"description":"越南购 — 越南代购：咖啡、腰果、榴莲干","engines":{"node":">=18"},"main":"server.js","name":"yuenangou","scripts":{"start":"node server.js"},"version":"1.0.0"}
