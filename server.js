@@ -63,6 +63,22 @@ function notifyTelegram(order) {
   }, res => { res.resume(); });
   req.on('error', () => {});
   req.end(body);
+  // 附带商品图：每件商品发一张图（最多5张），图注带品名数量
+  for (const item of order.items.slice(0, 5)) {
+    if (!item.img) continue;
+    const pbody = JSON.stringify({
+      chat_id: TG_CHAT, photo: item.img,
+      caption: `${item.name} ×${item.qty}  ${fmtVnd(item.price * item.qty)}`,
+    });
+    const preq = https.request({
+      hostname: 'api.telegram.org',
+      path: `/bot${TG_TOKEN}/sendPhoto`,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(pbody) },
+    }, res => { res.resume(); });
+    preq.on('error', () => {});
+    preq.end(pbody);
+  }
 }
 
 function notifyWxPusher(order) {
@@ -120,6 +136,7 @@ const server = http.createServer((req, res) => {
           name: String(i.name || '').slice(0, 120),
           price: Math.max(0, Math.floor(Number(i.price) || 0)),
           qty: Math.min(999, Math.max(1, Math.floor(Number(i.qty) || 1))),
+          img: /^https?:\/\//.test(String(i.img || '')) ? String(i.img).slice(0, 500) : '',
         })).filter(i => i.name);
         if (!clean.length) throw new Error('信息不完整');
         const total = clean.reduce((a, i) => a + i.price * i.qty, 0);
