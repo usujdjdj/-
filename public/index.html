@@ -82,7 +82,7 @@
   .item .rmb-main{color:var(--orange);font-weight:800;font-size:19px}
   .item .vnd-sub{color:#a08b74;font-size:12.5px;margin-left:6px}
   .item .spec{color:#8a7a6a;font-size:12.5px;margin-top:2px}
-  .vars{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 8px}.var-chip{border:1px solid #e3d5c3;background:#fff8f0;color:#7a5c3e;border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer}.var-chip.on{background:#e86a17;border-color:#e86a17;color:#fff;font-weight:600}.ask-btn{margin-top:8px;border:1px solid var(--line);color:#7a6650;background:#fff;border-radius:999px;padding:8px 0;font-size:13.5px;font-weight:700;cursor:pointer;width:100%}
+  .var-title{font-weight:600;margin:10px 0 6px}.vars-sheet .var-chip{padding:8px 16px;font-size:14px}.sheet-add{width:100%;background:#e86a17;color:#fff;border:none;border-radius:999px;padding:13px;font-size:16px;font-weight:700;margin:12px 0 10px;cursor:pointer}.vars{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 8px}.var-chip{border:1px solid #e3d5c3;background:#fff8f0;color:#7a5c3e;border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer}.var-chip.on{background:#e86a17;border-color:#e86a17;color:#fff;font-weight:600}.ask-btn{margin-top:8px;border:1px solid var(--line);color:#7a6650;background:#fff;border-radius:999px;padding:8px 0;font-size:13.5px;font-weight:700;cursor:pointer;width:100%}
   .add-btn{background:linear-gradient(90deg,#ff7a00,var(--orange));color:#fff;border:0;padding:10px 0;font-size:14.5px}
   .tab.on{background:var(--coffee);color:var(--gold2);border-color:var(--coffee)}
   .btn-link{color:#fff;text-decoration:underline;text-underline-offset:4px;font-weight:700;font-size:16px;padding:13px 6px}
@@ -343,7 +343,6 @@ function render(){
       <div class="body">
         <h3>${p.name}</h3>
         ${specOf(p.name) ? `<div class="spec">${specOf(p.name)}${p.variants ? ' · ' + p.variants.length + '款可选' : ''}</div>` : ''}
-        ${p.variants ? `<div class="vars">${p.variants.map((v, vi) => `<button class="var-chip${vi === (selVar[i] || 0) ? ' on' : ''}" onclick="event.stopPropagation();selectVariant(${i}, ${vi}, this)">${v.label}</button>`).join('')}</div>` : ''}
         <div class="row">${cp.price > 0 ? `<span class="rmb-main">¥${(cp.price / RATE).toFixed(1)}</span><span class="vnd-sub">${fmtVnd(cp.price)}</span>` : '<span class="rmb-main">加微信询价</span>'}</div>
         <button class="add-btn" onclick="event.stopPropagation();addToCart(${i}, this)">加购</button>
         <button class="ask-btn" onclick="event.stopPropagation();copyAsk(${i}, this)">复制询价</button>
@@ -365,22 +364,35 @@ function doSearch(){
 }
 document.getElementById('kw').addEventListener('keydown', e => { if(e.key === 'Enter') doSearch(); });
 document.getElementById('kw').addEventListener('input', e => { curKw = e.target.value.trim(); applyFilter(); });
+function selectVariantSheet(i, vi, el){
+  selVar[i] = vi;
+  const v = PRODUCTS[i].variants[vi];
+  const sheet = document.getElementById('sheet');
+  sheet.querySelector('.art img').src = v.img;
+  sheet.querySelector('.price').innerHTML = fmtVnd(v.price) + `<span>≈ ¥${(v.price / RATE).toFixed(1)} 折算参考，不含跑腿费和快递费</span>`;
+  sheet.querySelector('.vn').textContent = v.vn;
+  sheet.querySelectorAll('.var-chip').forEach((c, k) => c.classList.toggle('on', k === vi));
+  render();
+}
 function openSheet(i){
   const p = PRODUCTS[i];
+  const cp = curP(i);
   const desc = p.desc || CAT_DESC[p.cat] || '';
-  const priceNote = p.price > 0
-    ? `<span>≈ ¥${(p.price / RATE).toFixed(1)} 折算参考，不含跑腿费和快递费</span>`
+  const priceNote = cp.price > 0
+    ? `<span>≈ ¥${(cp.price / RATE).toFixed(1)} 折算参考，不含跑腿费和快递费</span>`
     : `<span>按需求报价，加微信详谈</span>`;
   document.getElementById('sheet').innerHTML = `
-    <div class="art"><img src="${p.img}" alt="${p.name}" referrerpolicy="no-referrer"><button class="close" onclick="closeSheet()">✕</button></div>
+    <div class="art"><img src="${cp.img}" alt="${p.name}" referrerpolicy="no-referrer"><button class="close" onclick="closeSheet()">✕</button></div>
     <div class="body">
-      <div class="price">${priceHtml(p)}${priceNote}</div>
+      <div class="price">${priceHtml(cp)}${priceNote}</div>
       <h3>${p.name}</h3>
-      <div class="vn">${p.vn}</div>
+      <div class="vn">${cp.vn}</div>
+      ${p.variants ? `<div class="var-title">选择款式</div><div class="vars vars-sheet">${p.variants.map((v, vi) => `<button class="var-chip${vi === (selVar[i] || 0) ? ' on' : ''}" onclick="selectVariantSheet(${i}, ${vi}, this)">${v.label}</button>`).join('')}</div>` : ''}
       <p class="desc">${desc}</p>
       <div class="note">${p.cat === 'service'
         ? '服务说明：加微信说明需求（日期、人数、预算），马上报价；确认后付款办理，全程同步进度。'
         : '代购说明：商品按越南超市实际售价折人民币，不加价。先付商品款，收到后在芽庄超市采买；发件时以快递实际出单金额为准，再把跑腿费和快递费一起结清。支持微信、支付宝付款。'}</div>
+      ${p.cat !== 'service' ? `<button class="sheet-add" onclick="addToCart(${i}, this)">加入购物车</button>` : ''}
       <div class="buy">
         <a class="sub" href="#contact" onclick="closeSheet()">加微信咨询</a>
         <a class="main" href="#contact" onclick="closeSheet()">联系店主下单</a>
