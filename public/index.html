@@ -300,7 +300,7 @@ function specOf(name){
 async function copyAsk(i, btn){
   const p = PRODUCTS[i];
   const spec = specOf(p.name);
-  const text = '你好，我想代买：' + p.name + (spec ? '（规格：' + spec + '）' : '') + '，数量：__，收货城市：__';
+  const text = '你好，我想代买：' + p.name + (spec && !p.name.replace(/\s+/g, '').includes(spec) ? '（规格：' + spec + '）' : '') + '，数量：__，收货城市：__';
   const fb = document.getElementById('ask-fb-' + i);
   const ok = await copyText(text, btn, fb);
   if(!ok && fb){ fb.style.display = 'block'; fb.value = text; fb.select(); }
