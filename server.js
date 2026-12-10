@@ -63,8 +63,8 @@ function notifyTelegram(order) {
   }, res => { res.resume(); });
   req.on('error', () => {});
   req.end(body);
-  // 附带商品图：每件商品发一张图（最多5张），图注带品名数量
-  for (const item of order.items.slice(0, 5)) {
+  // 附带商品图：每件商品发一张图（最多10张），图注带品名数量
+  for (const item of order.items.slice(0, 10)) {
     if (!item.img) continue;
     const pbody = JSON.stringify({
       chat_id: TG_CHAT, photo: item.img,
