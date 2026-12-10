@@ -238,7 +238,7 @@ ${rows}
   const useGz = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
   res.writeHead(200, {
     'Content-Type': type,
-    'Cache-Control': 'public, max-age=86400',
+    'Cache-Control': type.startsWith('text/html') ? 'no-cache' : 'public, max-age=86400',
     ...(useGz ? { 'Content-Encoding': 'gzip' } : {}),
   });
   res.end(useGz ? entry.gz : entry.data);
