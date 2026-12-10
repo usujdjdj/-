@@ -238,7 +238,8 @@
 <section class="faq">
   <div class="wrap">
     <div class="sec-head"><div class="kicker">FAQ</div><h2>常见问题</h2></div>
-    <details><summary>商品加价吗？</summary><p>不加价。商品按越南超市实际售价折人民币，跑腿费单独算，下单前说明。</p></details>
+    <details><summary>代购费怎么收？</summary><p>商品订单金额 300 元以下暂不接单；300~1000 元代购费固定 80 元；1000 元以上按商品金额 10%。指定地点采买的，实时车费实报实销。快递费另付，以实际出单金额为准。</p></details>
+    <details><summary>商品加价吗？</summary><p>不加价。商品按越南超市实际售价折人民币，代购费单独算，下单前说明。</p></details>
     <details><summary>快递费多少钱？</summary><p>各地区和包裹计费重量不同，发件时才知道，以快递实际出单金额为准。发件后会把运费明细发给你，再和跑腿费一起结清。</p></details>
     <details><summary>缺货或涨价怎么办？</summary><p>采买时如果缺货或门店价格变动，先问你确认，不默认换款，也不默认补差价。你不同意就不买，商品款退回。</p></details>
     <details><summary>怎么付款？</summary><p>支持微信、支付宝。先付商品款，采买发件后再结跑腿费和快递费。</p></details>
@@ -475,7 +476,7 @@ function renderCart(){
       <div class="qty"><button onclick="changeQty(${idx},-1)">−</button><span>${c.qty}</span><button onclick="changeQty(${idx},1)">＋</button></div>
     </div>`).join('') + `
     <div class="cart-total">商品款合计：<b>${fmtVnd(total)}</b> ≈ ¥${(total / RATE).toFixed(1)}</div>
-    <div class="cart-note">店主确认后先付：商品款<br>采买后再结：跑腿费＋实际快递费（快递费因地区和计费重量而异，以快递实际出单金额为准）</div>
+    <div class="cart-note">店主确认后先付：商品款<br>采买后再结：代购费（300~1000元收80元，1000元以上10%）＋实际快递费（快递费因地区和计费重量而异，以快递实际出单金额为准）</div>
     <div class="order-form">
       <input id="ordCity" placeholder="收货城市（必填，如：广州）">
       <input id="ordWeb" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px;height:0;opacity:0">
