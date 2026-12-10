@@ -292,8 +292,10 @@ let curCat = 'all', curKw = '', shown = PAGE, filtered = PRODUCTS;
 
 function fmtVnd(n){ return n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.') + '₫'; }
 function specOf(name){
-  const m = name.match(/(\d+(?:\.\d+)?\s*(?:条|包|袋|盒|瓶|罐|支|片|个)\s*[×x]\s*\d+(?:\.\d+)?\s*(?:g|kg|ml|l)|\d+(?:\.\d+)?\s*(?:kg|g|ml|l|条|包|袋|盒|瓶|罐|支|片))/i);
-  return m ? m[1].replace(/\s+/g, '') : '';
+  const compound = name.match(/\d+(?:\.\d+)?\s*(?:条|包|袋|盒|瓶|罐|支|片|个)\s*[×x]\s*\d+(?:\.\d+)?\s*(?:g|kg|ml|l)/i);
+  if(compound) return compound[0].replace(/\s+/g, '');
+  const simple = name.match(/(?<![A-Za-z])\d+(?:\.\d+)?\s*(?:kg|g|ml|l|条|包|袋|盒|瓶|罐|支|片)(?![A-Za-z])/i);
+  return simple ? simple[0].replace(/\s+/g, '') : '';
 }
 async function copyAsk(i, btn){
   const p = PRODUCTS[i];
