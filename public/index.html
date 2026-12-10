@@ -490,7 +490,7 @@ async function submitOrder(){
     if(!r.ok || !d.ok) throw new Error(d.error || '提交失败');
     cart = []; saveCart(); window._idemKey = null;
     document.getElementById('cartBody').innerHTML = `<div class="order-ok" style="margin-top:16px">
-      已收到需求，等店主确认后再付商品款 ✓<br>需求编号：<b>${d.orderNo}</b><br>
+      需求已收到，等店主确认，暂时不用付款 ✓<br>需求编号：<b>${d.orderNo}</b><br>
       店主会按你留的联系方式确认商品款和跑腿费；也可以加店主微信 <b>PZ1888889</b> 发编号催确认。</div>`;
   }catch(e){
     btn.disabled = false; btn.textContent = '提交代购需求';

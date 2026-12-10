@@ -50,20 +50,44 @@ function saveOrders(list) {
 }
 function fmtVnd(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + '₫'; }
 
-function notifyTelegram(order) {
-  if (!TG_TOKEN || !TG_CHAT) return;
+function sendTelegram(order, cb) {
+  if (!TG_TOKEN || !TG_CHAT) return cb(false);
   const lines = order.items.map(i => `• ${i.name} ×${i.qty}  ${fmtVnd(i.price * i.qty)}`).join('\n');
-  const text = `🛒 越南购新订单 ${order.orderNo}\n${lines}\n商品款合计：${fmtVnd(order.total)} ≈¥${(order.total / RATE).toFixed(1)}\n收货城市：${order.city}\n联系方式：${order.contact}${order.note ? '\n备注：' + order.note : ''}\n\n📋 图文清单：https://songngu.cv/o/${order.orderNo}?k=${order.viewKey}`;
+  const text = `🛒 越南购待确认需求 ${order.orderNo}\n${lines}\n商品款合计：${fmtVnd(order.total)} ≈¥${(order.total / RATE).toFixed(1)}\n收货城市：${order.city}\n联系方式：${order.contact}${order.note ? '\n备注：' + order.note : ''}\n\n📋 图文清单：https://songngu.cv/o/${order.orderNo}?k=${order.viewKey}\n⚠️ 待确认：先联系买家核对商品价、跑腿费和收货城市，只收商品款、到账后再采买，不要自动采购。`;
   const body = JSON.stringify({ chat_id: TG_CHAT, text });
   const req = https.request({
     hostname: 'api.telegram.org',
     path: `/bot${TG_TOKEN}/sendMessage`,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
-  }, res => { res.resume(); });
-  req.on('error', () => {});
+  }, res => { res.resume(); cb(res.statusCode === 200); });
+  req.on('error', () => cb(false));
   req.end(body);
 }
+const RETRY_DELAYS = [30e3, 120e3, 300e3, 900e3, 1800e3];
+function markNotify(orderNo, status, tries) {
+  const list = readOrders();
+  const o = list.find(x => x.orderNo === orderNo);
+  if (o) { o.notifyStatus = status; o.notifyTries = tries; saveOrders(list); }
+}
+function notifyTelegram(order) {
+  const tries = (order.notifyTries || 0) + 1;
+  sendTelegram(order, ok => {
+    if (ok) return markNotify(order.orderNo, 'sent', tries);
+    markNotify(order.orderNo, 'failed', tries);
+    if (tries <= RETRY_DELAYS.length) {
+      setTimeout(() => {
+        const cur = readOrders().find(x => x.orderNo === order.orderNo);
+        if (cur && cur.notifyStatus !== 'sent') notifyTelegram(cur);
+      }, RETRY_DELAYS[tries - 1]).unref();
+    }
+  });
+}
+// 启动时重试未送达的通知，不丢单
+setTimeout(() => {
+  readOrders().filter(o => o.notifyStatus && o.notifyStatus !== 'sent' && (o.notifyTries || 0) <= RETRY_DELAYS.length)
+    .forEach(o => notifyTelegram(o));
+}, 5000).unref();
 
 function notifyWxPusher(order) {
   if (!WX_SPT) return;
@@ -145,7 +169,7 @@ const server = http.createServer((req, res) => {
           orderNo: 'YG' + Date.now().toString(36).toUpperCase(),
           viewKey: Math.random().toString(36).slice(2, 10),
           time: Date.now(), items: clean, total, city, contact,
-          note: String(d.note || '').slice(0, 200),
+          note: String(d.note || '').slice(0, 200), status: '待确认', notifyStatus: 'pending', notifyTries: 0,
         };
         const list = readOrders();
         const idem = String(d.idem || '').slice(0, 64);
