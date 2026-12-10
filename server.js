@@ -5,6 +5,14 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
+// 手动加载同目录 .env（Altare 不支持自定义环境变量；.env 不进 git 仓库）
+try {
+  for (const line of fs.readFileSync(path.join(__dirname, '.env'), 'utf8').split('\n')) {
+    const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/);
+    if (m && !(m[1] in process.env)) process.env[m[1]] = m[2];
+  }
+} catch (e) {}
+
 const PORT = process.env.PORT || process.env.SERVER_PORT || 25756;
 const ROOT = path.join(__dirname, 'public');
 const ORDERS_FILE = path.join(__dirname, 'orders.json');
