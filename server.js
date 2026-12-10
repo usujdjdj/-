@@ -53,7 +53,7 @@ function fmtVnd(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + '�
 function notifyTelegram(order) {
   if (!TG_TOKEN || !TG_CHAT) return;
   const lines = order.items.map(i => `• ${i.name} ×${i.qty}  ${fmtVnd(i.price * i.qty)}`).join('\n');
-  const text = `🛒 越南购新订单 ${order.orderNo}\n${lines}\n商品款合计：${fmtVnd(order.total)} ≈¥${(order.total / RATE).toFixed(1)}\n收货城市：${order.city}\n联系方式：${order.contact}${order.note ? '\n备注：' + order.note : ''}`;
+  const text = `🛒 越南购新订单 ${order.orderNo}\n${lines}\n商品款合计：${fmtVnd(order.total)} ≈¥${(order.total / RATE).toFixed(1)}\n收货城市：${order.city}\n联系方式：${order.contact}${order.note ? '\n备注：' + order.note : ''}\n\n📋 图文清单：https://songngu.cv/o/${order.orderNo}?k=${order.viewKey}`;
   const body = JSON.stringify({ chat_id: TG_CHAT, text });
   const req = https.request({
     hostname: 'api.telegram.org',
@@ -142,6 +142,7 @@ const server = http.createServer((req, res) => {
         const total = clean.reduce((a, i) => a + i.price * i.qty, 0);
         const order = {
           orderNo: 'YG' + Date.now().toString(36).toUpperCase(),
+          viewKey: Math.random().toString(36).slice(2, 10),
           time: Date.now(), items: clean, total, city, contact,
           note: String(d.note || '').slice(0, 200),
         };
@@ -181,6 +182,42 @@ const server = http.createServer((req, res) => {
   if (urlPath === '/api/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ ok: true, wxPush: !!WX_SPT, dir: __dirname }));
+  }
+
+  if (urlPath.startsWith('/o/')) {
+    const orderNo = urlPath.slice(3);
+    const order = readOrders().find(o => o.orderNo === orderNo);
+    if (!order || url.searchParams.get('k') !== order.viewKey) {
+      res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end('<meta charset="UTF-8"><p style="font-family:sans-serif;padding:30px">订单不存在或链接无效</p>');
+    }
+    const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const rows = order.items.map(i => `
+      <div class="row">
+        ${i.img ? `<img src="${esc(i.img)}" referrerpolicy="no-referrer">` : '<div class="noimg"></div>'}
+        <div class="info"><div class="nm">${esc(i.name)}</div>
+        <div class="sub">单价 ${fmtVnd(i.price)} ≈¥${(i.price / RATE).toFixed(1)}</div></div>
+        <div class="right"><div class="amt">${fmtVnd(i.price * i.qty)}</div><div class="qty">${i.qty}</div></div>
+      </div>`).join('');
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(`<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0"><title>订单 ${order.orderNo}</title>
+<style>body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f6efe4;margin:0;padding:18px;color:#222}
+.card{background:#fff;border-radius:18px;padding:20px;max-width:640px;margin:0 auto;box-shadow:0 4px 18px rgba(59,36,22,.08)}
+h1{font-size:19px;color:#3b2416;margin:0 0 4px}.meta{color:#8a7a6a;font-size:13.5px;line-height:1.8;margin-bottom:8px}
+.row{display:flex;gap:14px;align-items:center;padding:14px 0;border-bottom:1px solid #f0e6d6}
+.row img,.noimg{width:72px;height:72px;object-fit:contain;border-radius:14px;background:#fff;border:1px solid #f0e6d6;flex:none}
+.info{flex:1;min-width:0}.nm{font-size:15.5px;line-height:1.45}.sub{color:#8a7a6a;font-size:13px;margin-top:4px}
+.right{text-align:right;flex:none}.amt{font-weight:700;font-size:16px}
+.qty{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border:2px solid #1a9e54;border-radius:50%;font-weight:700;margin-top:8px}
+.total{margin-top:16px;font-size:16px}.total b{color:#ff5000;font-size:20px}
+.note{color:#8a7a6a;font-size:13px;margin-top:6px;line-height:1.7}</style></head>
+<body><div class="card"><h1>越南购订单 ${order.orderNo}</h1>
+<div class="meta">${new Date(order.time).toLocaleString('zh-CN')}<br>收货城市：${esc(order.city)} · 联系方式：${esc(order.contact)}${order.note ? '<br>备注：' + esc(order.note) : ''}</div>
+${rows}
+<div class="total">商品款合计：<b>${fmtVnd(order.total)}</b> ≈ ¥${(order.total / RATE).toFixed(1)}</div>
+<div class="note">不含跑腿费和快递费。先付商品款采买，发件后按快递实际出单金额与跑腿费一起结清。</div>
+</div></body></html>`);
   }
 
   if (urlPath === '/admin') {
