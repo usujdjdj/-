@@ -63,22 +63,6 @@ function notifyTelegram(order) {
   }, res => { res.resume(); });
   req.on('error', () => {});
   req.end(body);
-  // 附带商品图：每件商品发一张图（最多10张），图注带品名数量
-  for (const item of order.items.slice(0, 10)) {
-    if (!item.img) continue;
-    const pbody = JSON.stringify({
-      chat_id: TG_CHAT, photo: item.img,
-      caption: `${item.name} ×${item.qty}  ${fmtVnd(item.price * item.qty)}`,
-    });
-    const preq = https.request({
-      hostname: 'api.telegram.org',
-      path: `/bot${TG_TOKEN}/sendPhoto`,
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(pbody) },
-    }, res => { res.resume(); });
-    preq.on('error', () => {});
-    preq.end(pbody);
-  }
 }
 
 function notifyWxPusher(order) {
