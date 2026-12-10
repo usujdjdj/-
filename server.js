@@ -11,6 +11,7 @@ const ORDERS_FILE = path.join(__dirname, 'orders.json');
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'yuenangou888';
 const TG_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const TG_CHAT = process.env.TELEGRAM_CHAT_ID || '';
+const WX_SPT = process.env.WXPUSHER_SPT || '';
 const RATE = 3930;
 
 const MIME = {
@@ -54,6 +55,14 @@ function notifyTelegram(order) {
   }, res => { res.resume(); });
   req.on('error', () => {});
   req.end(body);
+}
+
+function notifyWxPusher(order) {
+  if (!WX_SPT) return;
+  const lines = order.items.map(i => `${i.name} ×${i.qty}  ${fmtVnd(i.price * i.qty)}`).join('\n');
+  const text = `越南购新订单 ${order.orderNo}\n${lines}\n商品款合计：${fmtVnd(order.total)} ≈¥${(order.total / RATE).toFixed(1)}\n收货城市：${order.city}\n联系方式：${order.contact}${order.note ? '\n备注：' + order.note : ''}`;
+  const url = 'https://wxpusher.zjiecode.com/api/send/message/' + WX_SPT + '/' + encodeURIComponent(text);
+  https.get(url, res => { res.resume(); }).on('error', () => {});
 }
 
 const ADMIN_HTML = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">
@@ -115,6 +124,7 @@ const server = http.createServer((req, res) => {
         list.push(order);
         saveOrders(list);
         notifyTelegram(order);
+        notifyWxPusher(order);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, orderNo: order.orderNo }));
       } catch (e) {
