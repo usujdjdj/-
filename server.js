@@ -102,6 +102,16 @@ function login(){ pw = document.getElementById('pw').value; sessionStorage.setIt
 load();
 </script></body></html>`;
 
+const orderHits = new Map(); // ip -> [timestamps]
+function rateLimited(ip) {
+  const now = Date.now();
+  const list = (orderHits.get(ip) || []).filter(t => now - t < 10 * 60 * 1000);
+  if (list.length >= 3) { orderHits.set(ip, list); return true; }
+  list.push(now);
+  orderHits.set(ip, list);
+  return false;
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   const urlPath = decodeURIComponent(url.pathname);
@@ -112,10 +122,17 @@ const server = http.createServer((req, res) => {
     req.on('end', () => {
       try {
         const d = JSON.parse(body);
+        if (d.website) throw new Error('提交失败'); // 蜜罐：真人不会填
+        const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+        if (rateLimited(ip)) {
+          res.writeHead(429, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: '提交太频繁，请10分钟后再试，或直接加微信下单' }));
+        }
         const items = Array.isArray(d.items) ? d.items.slice(0, 100) : [];
         const city = String(d.city || '').slice(0, 50).trim();
         const contact = String(d.contact || '').slice(0, 50).trim();
         if (!items.length || !city || !contact) throw new Error('信息不完整');
+        if (!/^[A-Za-z0-9_\-]{5,30}$/.test(contact) && !/^\+?\d[\d\s\-]{6,17}$/.test(contact)) throw new Error('联系方式格式不对，请填微信号或手机号');
         const clean = items.map(i => ({
           name: String(i.name || '').slice(0, 120),
           price: Math.max(0, Math.floor(Number(i.price) || 0)),

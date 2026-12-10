@@ -457,6 +457,7 @@ function renderCart(){
     <div class="cart-note">不含跑腿费和快递费。下单后先付商品款，采买发件后再结跑腿费和快递费（以快递实际出单金额为准）。</div>
     <div class="order-form">
       <input id="ordCity" placeholder="收货城市（必填，如：广州）">
+      <input id="ordWeb" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px;height:0;opacity:0">
       <input id="ordContact" placeholder="你的微信号或手机号（必填，方便联系）">
       <textarea id="ordNote" rows="2" placeholder="备注（选填）"></textarea>
       <button class="order-btn" id="ordBtn" onclick="submitOrder()">提交代购需求</button>
@@ -475,7 +476,7 @@ async function submitOrder(){
   if(!window._idemKey) window._idemKey = 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   try{
     const r = await fetch('/api/orders', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({items: cart, city, contact, note, idem: window._idemKey})});
+      body: JSON.stringify({items: cart, city, contact, note, idem: window._idemKey, website: document.getElementById('ordWeb').value})});
     const d = await r.json();
     if(!r.ok || !d.ok) throw new Error(d.error || '提交失败');
     cart = []; saveCart(); window._idemKey = null;
@@ -484,7 +485,7 @@ async function submitOrder(){
       店主会按你留的联系方式确认商品款和跑腿费；也可以加店主微信 <b>PZ1888889</b> 发编号催确认。</div>`;
   }catch(e){
     btn.disabled = false; btn.textContent = '提交代购需求';
-    msg.innerHTML = '<p style="color:#c0392b;font-size:14px">提交失败，请检查网络后重试，或直接加微信 PZ1888889 下单</p>';
+    msg.innerHTML = '<p style="color:#c0392b;font-size:14px">' + (e.message && e.message !== '提交失败' ? e.message : '提交失败，请检查网络后重试，或直接加微信 PZ1888889 下单') + '</p>';
   }
 }
 updateCartFab();
