@@ -393,14 +393,15 @@ document.getElementById('tabs').addEventListener('click', e => {
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('on'));
   btn.classList.add('on'); btn.scrollIntoView({behavior:'smooth',inline:'center',block:'nearest'}); curCat = btn.dataset.cat; curKw = ''; document.getElementById('kw').value = ''; applyFilter();
 });
-function doSearch(){
+function resetCatAll(){ curCat='all'; document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.cat==='all')); }
+function doSearch(){ resetCatAll();
   curKw = document.getElementById('kw').value.trim(); applyFilter();
   document.getElementById('tabs').scrollIntoView({behavior:'smooth'});
 }
 function goCat(cat){ const btn = document.querySelector('.tab[data-cat="' + cat + '"]'); if(btn) btn.click(); }
-function hotSearch(w){ document.getElementById('kw').value = w; curKw = w; applyFilter(); document.getElementById('tabs').scrollIntoView({behavior:'smooth'}); }
+function hotSearch(w){ resetCatAll(); document.getElementById('kw').value = w; curKw = w; applyFilter(); document.getElementById('tabs').scrollIntoView({behavior:'smooth'}); }
 document.getElementById('kw').addEventListener('keydown', e => { if(e.key === 'Enter') doSearch(); });
-document.getElementById('kw').addEventListener('input', e => { curKw = e.target.value.trim(); applyFilter(); });
+document.getElementById('kw').addEventListener('input', e => { resetCatAll(); curKw = e.target.value.trim(); applyFilter(); });
 function selectVariantSheet(i, vi, el){
   selVar[i] = vi;
   const v = PRODUCTS[i].variants[vi];
